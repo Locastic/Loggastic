@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.2.0] - 2026-12-01
 
 ### Added
 - Activity log context: each activity log can hold additional data about how the change was made, available through the new `Locastic\Loggastic\Model\ContextAwareLogInterface::getContext()` on `ActivityLog` and `ActivityLogInput`

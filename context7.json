@@ -16,6 +16,7 @@
     "The dataChanges field of an activity log holds two objects, previousValues and currentValues, each listing only the modified fields. It is not structured as per-field old/new pairs."
   ],
   "previousVersions": [
+    { "tag": "v2.1.0" },
     { "tag": "v2.0.0" },
     { "tag": "v1.2.0" }
   ],
