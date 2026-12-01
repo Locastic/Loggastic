@@ -4,9 +4,12 @@ namespace Locastic\Loggastic\Tests\IntegrationTest\Bridge\Doctrine;
 
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
+use Doctrine\DBAL\Schema\Table;
+use Doctrine\DBAL\Types\Types;
 use Locastic\Loggastic\Bridge\Doctrine\Storage\DoctrineActivityLogStorage;
 use Locastic\Loggastic\Bridge\Doctrine\Storage\DoctrineCurrentDataTrackerStorage;
 use Locastic\Loggastic\Bridge\Doctrine\Storage\DoctrineStorageInitializer;
+use Locastic\Loggastic\Exception\OutdatedStorageSchemaException;
 use Locastic\Loggastic\Model\Input\ActivityLogInput;
 use Locastic\Loggastic\Model\Input\CurrentDataTrackerInput;
 use PHPUnit\Framework\TestCase;
@@ -79,6 +82,67 @@ class DoctrineStorageTest extends TestCase
         self::assertNull($logs[0]->getDataChanges());
         self::assertNull($logs[0]->getUser());
         self::assertNull($logs[0]->getRequestUrl());
+    }
+
+    public function testActivityLogContextRoundTrip(): void
+    {
+        $input = $this->createActivityLogInput('15', 'created', new \DateTime());
+        $input->setContext(['ipAddress' => '203.0.113.7', 'custom' => ['tenant' => 'acme']]);
+
+        $this->activityLogStorage->save($input, 'Some\Class');
+        $this->activityLogStorage->save($this->createActivityLogInput('16', 'created', new \DateTime()), 'Some\Class');
+
+        self::assertEquals(
+            ['ipAddress' => '203.0.113.7', 'custom' => ['tenant' => 'acme']],
+            $this->activityLogStorage->findByClassAndObjectId('Some\Class', 15)[0]->getContext()
+        );
+        self::assertNull($this->activityLogStorage->findByClassAndObjectId('Some\Class', 16)[0]->getContext());
+    }
+
+    public function testTableWithoutContextColumnStillWorksForLogsWithoutContext(): void
+    {
+        [, $storage] = $this->createStorageWithLegacyTable();
+
+        $storage->save($this->createActivityLogInput('15', 'created', new \DateTime()), 'Some\Class');
+
+        $logs = $storage->findByClassAndObjectId('Some\Class', 15);
+
+        self::assertCount(1, $logs);
+        self::assertNull($logs[0]->getContext());
+    }
+
+    public function testSavingContextToTableWithoutContextColumnFailsWithInstructions(): void
+    {
+        [, $storage] = $this->createStorageWithLegacyTable();
+
+        $input = $this->createActivityLogInput('15', 'created', new \DateTime());
+        $input->setContext(['ipAddress' => '203.0.113.7']);
+
+        $this->expectException(OutdatedStorageSchemaException::class);
+        $this->expectExceptionMessage('locastic:activity-logs:create-loggable-indexes');
+
+        $storage->save($input, 'Some\Class');
+    }
+
+    public function testInitializeAddsContextColumnToExistingTableAndKeepsLogs(): void
+    {
+        [$initializer, $storage] = $this->createStorageWithLegacyTable();
+
+        $storage->save($this->createActivityLogInput('15', 'created', new \DateTime()), 'Some\Class');
+
+        self::assertFalse($initializer->initializeActivityLogStorage('Some\Class'));
+        // safe to run repeatedly
+        self::assertFalse($initializer->initializeActivityLogStorage('Some\Class'));
+
+        $input = $this->createActivityLogInput('15', 'edited', new \DateTime());
+        $input->setContext(['ipAddress' => '203.0.113.7']);
+        $storage->save($input, 'Some\Class');
+
+        $logs = $storage->findByClassAndObjectId('Some\Class', 15);
+
+        self::assertCount(2, $logs);
+        self::assertNull($logs[0]->getContext());
+        self::assertSame(['ipAddress' => '203.0.113.7'], $logs[1]->getContext());
     }
 
     public function testTimestampsAreNormalizedToUtc(): void
@@ -209,6 +273,30 @@ class DoctrineStorageTest extends TestCase
 
         self::assertNull($this->currentDataTrackerStorage->findByClassAndObjectId('Some\Class', 15));
         self::assertNotNull($this->currentDataTrackerStorage->findByClassAndObjectId('Another\Class', 15));
+    }
+
+    /**
+     * Creates the activity log table as version 2.1 did, without the context column.
+     *
+     * @return array{DoctrineStorageInitializer, DoctrineActivityLogStorage}
+     */
+    private function createStorageWithLegacyTable(): array
+    {
+        $connection = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
+
+        $table = new Table(DoctrineActivityLogStorage::DEFAULT_TABLE);
+        $table->addColumn('id', Types::BIGINT, ['autoincrement' => true]);
+        $table->addColumn('object_id', Types::STRING, ['length' => 255]);
+        $table->addColumn('object_class', Types::STRING, ['length' => 255]);
+        $table->addColumn('action', Types::STRING, ['length' => 255, 'notnull' => false]);
+        $table->addColumn('logged_at', Types::DATETIME_IMMUTABLE);
+        $table->addColumn('data_changes', Types::JSON, ['notnull' => false]);
+        $table->addColumn('request_url', Types::TEXT, ['notnull' => false]);
+        $table->addColumn('user_data', Types::JSON, ['notnull' => false]);
+        $table->setPrimaryKey(['id']);
+        $connection->createSchemaManager()->createTable($table);
+
+        return [new DoctrineStorageInitializer($connection), new DoctrineActivityLogStorage($connection)];
     }
 
     private function countTrackerRows(): int

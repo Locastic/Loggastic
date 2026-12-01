@@ -1,0 +1,11 @@
+services:
+    Locastic\Loggastic\Context\RequestContextProvider:
+        autowire: true
+        tags:
+            - { name: locastic_loggastic.context_provider }
+
+    Locastic\Loggastic\EventListener\ActivityLogContextListener:
+        arguments:
+            - !tagged_iterator locastic_loggastic.context_provider
+        tags:
+            - { name: kernel.event_listener }

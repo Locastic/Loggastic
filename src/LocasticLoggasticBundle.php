@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Locastic\Loggastic;
 
+use Locastic\Loggastic\Context\ActivityLogContextProviderInterface;
+use Locastic\Loggastic\Context\RequestContextProvider;
 use Locastic\Loggastic\Metadata\Extractor\XmlLoggableExtractor;
 use Locastic\Loggastic\Metadata\Extractor\YamlLoggableExtractor;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
@@ -24,6 +26,7 @@ final class LocasticLoggasticBundle extends AbstractBundle
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
         $container->import('../config/commands.yaml');
+        $container->import('../config/activity_log_context.yaml');
         $container->import('../config/identifier.yaml');
         $container->import('../config/listeners.yaml');
         $container->import('../config/logger.yaml');
@@ -32,6 +35,14 @@ final class LocasticLoggasticBundle extends AbstractBundle
         $container->import('../config/serializer.yaml');
 
         $builder->setParameter('locastic_activity_log.identifier_extractor', $config['identifier_extractor'] ?? true);
+
+        $builder->registerForAutoconfiguration(ActivityLogContextProviderInterface::class)
+            ->addTag('locastic_loggastic.context_provider');
+
+        $builder->getDefinition(RequestContextProvider::class)
+            ->setArgument('$ipAddressEnabled', $config['context']['ip_address'])
+            ->setArgument('$userAgentEnabled', $config['context']['user_agent'])
+            ->setArgument('$impersonatorEnabled', $config['context']['impersonator']);
 
         $this->loadStorage($config, $container, $builder);
 

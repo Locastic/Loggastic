@@ -127,6 +127,7 @@ loggastic_activity_log
     data_changes  JSON, nullable
     request_url   TEXT, nullable
     user_data     JSON, nullable
+    context_data  JSON, nullable
     indexes on (object_class, object_id) and (object_class, logged_at)
 
 loggastic_current_data_tracker
@@ -250,7 +251,7 @@ Here are the examples for displaying activity logs in twig or as Api endpoints:
 
 #### The activity log record
 
-Each activity log entry contains the following fields: `action` (`Created`, `Edited`, `Deleted` or a custom action name), `loggedAt` (UTC timestamp), `objectId`, `objectClass` (the class of the loggable entity), `user` (data about the authenticated user, e.g. `user.username`), `requestUrl` and `dataChanges`. For edit actions `dataChanges` holds only the modified fields, split into the values before and after the change:
+Each activity log entry contains the following fields: `action` (`Created`, `Edited`, `Deleted` or a custom action name), `loggedAt` (UTC timestamp), `objectId`, `objectClass` (the class of the loggable entity), `user` (data about the authenticated user, e.g. `user.username`), `requestUrl`, `context` (optional request data such as the IP address, `null` unless you turn it on, see [Saving request context](#saving-request-context-ip-address-user-agent-impersonator-custom-data)) and `dataChanges`. For edit actions `dataChanges` holds only the modified fields, split into the values before and after the change:
 
 ```json
 {
@@ -384,6 +385,12 @@ locastic_loggastic:
     # if set to `true` objects identifiers in collections will be used as array keys
     # if set to `false` default numeric array keys will be used
     identifier_extractor: true
+
+    # Request data saved with each activity log, all opt-in
+    context:
+        ip_address: false
+        user_agent: false
+        impersonator: false
 ```
 
 ### Elasticsearch connection options
@@ -644,6 +651,59 @@ You can do that by setting the 3rd parameter to true:
 ```php
 $this->activityLogger->logUpdatedItem($item, 'Order confirmation sent', true);
 ```
+
+### Saving request context (IP address, user agent, impersonator, custom data)
+Each activity log can hold a `context`: additional data about how the change was made. Loggastic can collect three values for you. All three are turned off by default, so nothing changes until you turn them on:
+```yaml
+# config/packages/loggastic.yaml
+locastic_loggastic:
+    context:
+        ip_address: true    # client IP address, saved as "ipAddress"
+        user_agent: true    # User-Agent request header, saved as "userAgent"
+        impersonator: true  # identifier of the original user during impersonation (switch user), saved as "impersonator"
+```
+A value is left out when it is not available, for example in a console command. The context is collected before the message is dispatched, so it is also correct when the logs are saved async.
+
+> An IP address is personal data in most jurisdictions. Turn `ip_address` on only if you have a reason to store it. Behind a load balancer or a reverse proxy, configure Symfony's [trusted proxies](https://symfony.com/doc/current/deployment/proxies.html), otherwise the saved address is the address of the proxy.
+
+Read the context from the activity log:
+```twig
+{% for log in activityLogs %}
+    {{ log.action }} by {{ log.user.username }} from {{ log.context.ipAddress|default('unknown') }}
+{% endfor %}
+```
+`Locastic\Loggastic\Model\Output\ActivityLog` implements `Locastic\Loggastic\Model\ContextAwareLogInterface`. Logs saved without context return `null` from `getContext()`.
+
+**Custom data**
+
+To add your own data (a tenant, a correlation ID, the name of the console command, ...), implement `ActivityLogContextProviderInterface`. With autoconfiguration the service is picked up automatically, otherwise tag it with `locastic_loggastic.context_provider`:
+```php
+<?php
+namespace App\Loggastic;
+
+use Locastic\Loggastic\Context\ActivityLogContextProviderInterface;
+
+final class TenantContextProvider implements ActivityLogContextProviderInterface
+{
+    public function __construct(private readonly TenantResolver $tenantResolver)
+    {
+    }
+
+    public function getContext(): array
+    {
+        return ['tenant' => $this->tenantResolver->getCurrentTenantId()];
+    }
+}
+```
+The returned data must be JSON-serializable. Custom providers always run, independent of the `context` config options.
+
+**Upgrading an existing Doctrine storage**
+
+The context is stored in a new `context_data` column of the `loggastic_activity_log` table. If the table was created before version 2.2, run the command below once before you turn on a context option or register a provider. It adds the column and keeps the existing logs:
+```bash
+bin/console locastic:activity-logs:create-loggable-indexes
+```
+Elasticsearch needs no change: the `context` field is added to the existing index mappings automatically.
 
 ## Contribution
 

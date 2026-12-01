@@ -2,6 +2,7 @@
 
 namespace Locastic\Loggastic\Storage\InMemory;
 
+use Locastic\Loggastic\Model\ContextAwareLogInterface;
 use Locastic\Loggastic\Model\Input\ActivityLogInputInterface;
 use Locastic\Loggastic\Model\Output\ActivityLog;
 use Locastic\Loggastic\Model\Output\ActivityLogInterface;
@@ -31,6 +32,10 @@ final class InMemoryActivityLogStorage implements ActivityLogStorageInterface
         $log->setDataChanges($activityLog->getDataChanges());
         $log->setUser($activityLog->getUser());
         $log->setRequestUrl($activityLog->getRequestUrl());
+
+        if ($activityLog instanceof ContextAwareLogInterface) {
+            $log->setContext($activityLog->getContext());
+        }
 
         $this->logs[$className][] = $log;
     }

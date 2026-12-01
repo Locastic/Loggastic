@@ -5,12 +5,14 @@ namespace Locastic\Loggastic\Message;
 use Locastic\Loggastic\Enum\ActivityLogAction;
 use Locastic\Loggastic\Util\ClassUtils;
 
-final class UpdateActivityLogMessage implements UpdateActivityLogMessageInterface
+final class UpdateActivityLogMessage implements UpdateActivityLogMessageInterface, ContextAwareActivityLogMessageInterface
 {
     private \DateTime $dateTime;
     private string $actionName;
     private ?array $userInfo = null;
     private ?string $requestUrl = null;
+    /** @var array<string, mixed>|null */
+    private ?array $context = null;
     private array $normalizedItem = [];
 
     public function __construct(private object $updatedItem, ?string $actionName = null, private readonly bool $createLogWithoutChanges = false)
@@ -67,6 +69,16 @@ final class UpdateActivityLogMessage implements UpdateActivityLogMessageInterfac
     public function setRequestUrl(?string $requestUrl): void
     {
         $this->requestUrl = $requestUrl;
+    }
+
+    public function getContext(): ?array
+    {
+        return $this->context;
+    }
+
+    public function setContext(?array $context): void
+    {
+        $this->context = $context;
     }
 
     public function getNormalizedItem(): array

@@ -7,6 +7,8 @@ use Locastic\Loggastic\Bridge\Elasticsearch\Storage\ElasticsearchActivityLogStor
 use Locastic\Loggastic\DataProvider\ActivityLogProviderInterface;
 use Locastic\Loggastic\Enum\ActivityLogAction;
 use Locastic\Loggastic\Logger\ActivityLoggerInterface;
+use Locastic\Loggastic\Model\ContextAwareLogInterface;
+use Locastic\Loggastic\Model\Input\ActivityLogInput;
 use Locastic\Loggastic\Model\Output\ActivityLogInterface;
 use Locastic\Loggastic\Storage\StorageInitializerInterface;
 use Locastic\Loggastic\Tests\Fixtures\App\Model\DummyBlogPost;
@@ -213,6 +215,29 @@ class ActivityLogTest extends KernelTestCase
         self::assertCount(5, $activityLogs);
         self::assertInstanceOf(ActivityLogInterface::class, $activityLogs[4]);
         self::assertEquals(ActivityLogAction::DELETED, $activityLogs[4]->getAction());
+    }
+
+    public function testContextRoundTrip(): void
+    {
+        $input = new ActivityLogInput();
+        $input->setObjectId('99');
+        $input->setObjectClass(DummyBlogPost::class);
+        $input->setAction(ActivityLogAction::CREATED);
+        $input->setContext(['ipAddress' => '203.0.113.7', 'custom' => ['tenant' => 'acme']]);
+
+        $this->elasticsearchActivityLogStorage->save($input, DummyBlogPost::class);
+
+        $activityLogs = $this->elasticsearchActivityLogStorage->findByClassAndObjectId(DummyBlogPost::class, 99);
+
+        self::assertCount(1, $activityLogs);
+        self::assertInstanceOf(ContextAwareLogInterface::class, $activityLogs[0]);
+        self::assertEquals(['ipAddress' => '203.0.113.7', 'custom' => ['tenant' => 'acme']], $activityLogs[0]->getContext());
+
+        // logs saved without context (all logs of the earlier tests) read back as null
+        $logsWithoutContext = $this->elasticsearchActivityLogStorage->findByClassAndObjectId(DummyBlogPost::class, 15);
+
+        self::assertNotEmpty($logsWithoutContext);
+        self::assertNull($logsWithoutContext[0]->getContext());
     }
 
     private function createDummyBlogPost(): DummyBlogPost

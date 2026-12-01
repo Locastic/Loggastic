@@ -4,12 +4,14 @@ namespace Locastic\Loggastic\Message;
 
 use Locastic\Loggastic\Enum\ActivityLogAction;
 
-final class DeleteActivityLogMessage implements DeleteActivityLogMessageInterface
+final class DeleteActivityLogMessage implements DeleteActivityLogMessageInterface, ContextAwareActivityLogMessageInterface
 {
     private \DateTime $dateTime;
     private string $actionName;
     private ?array $userInfo = null;
     private ?string $requestUrl = null;
+    /** @var array<string, mixed>|null */
+    private ?array $context = null;
 
     public function __construct(private $objectId, private readonly string $className, ?string $actionName = null)
     {
@@ -55,5 +57,15 @@ final class DeleteActivityLogMessage implements DeleteActivityLogMessageInterfac
     public function setRequestUrl(?string $requestUrl): void
     {
         $this->requestUrl = $requestUrl;
+    }
+
+    public function getContext(): ?array
+    {
+        return $this->context;
+    }
+
+    public function setContext(?array $context): void
+    {
+        $this->context = $context;
     }
 }
