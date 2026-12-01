@@ -11,3 +11,15 @@ when@in_memory_storage:
 when@doctrine_storage:
     locastic_loggastic:
         storage: doctrine
+
+when@activity_log_context:
+    locastic_loggastic:
+        storage: in_memory
+        context:
+            ip_address: true
+            user_agent: true
+            impersonator: true
+
+    services:
+        Locastic\Loggastic\Tests\Fixtures\App\Context\TenantContextProvider:
+            autoconfigure: true

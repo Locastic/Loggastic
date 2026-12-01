@@ -2,9 +2,10 @@
 
 namespace Locastic\Loggastic\Model\Output;
 
+use Locastic\Loggastic\Model\ContextAwareLogInterface;
 use Symfony\Component\Serializer\Attribute\Groups;
 
-class ActivityLog implements ActivityLogInterface
+class ActivityLog implements ActivityLogInterface, ContextAwareLogInterface
 {
     protected ?string $id = null;
 
@@ -28,6 +29,10 @@ class ActivityLog implements ActivityLogInterface
 
     #[Groups(['activity_log'])]
     protected ?array $user = null;
+
+    /** @var array<string, mixed>|null */
+    #[Groups(['activity_log'])]
+    protected ?array $context = null;
 
     protected ?string $shortName = null;
 
@@ -114,5 +119,15 @@ class ActivityLog implements ActivityLogInterface
     public function setUser(?array $user): void
     {
         $this->user = $user;
+    }
+
+    public function getContext(): ?array
+    {
+        return $this->context;
+    }
+
+    public function setContext(?array $context): void
+    {
+        $this->context = $context;
     }
 }

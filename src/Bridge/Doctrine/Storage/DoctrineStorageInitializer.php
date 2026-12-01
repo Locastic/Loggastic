@@ -24,6 +24,8 @@ final class DoctrineStorageInitializer implements StorageInitializerInterface
     public function initializeActivityLogStorage(string $className): bool
     {
         if ($this->tableExists($this->activityLogTable)) {
+            $this->addMissingActivityLogColumns();
+
             return false;
         }
 
@@ -36,6 +38,7 @@ final class DoctrineStorageInitializer implements StorageInitializerInterface
         $table->addColumn('data_changes', Types::JSON, ['notnull' => false]);
         $table->addColumn('request_url', Types::TEXT, ['notnull' => false]);
         $table->addColumn('user_data', Types::JSON, ['notnull' => false]);
+        $table->addColumn(DoctrineActivityLogStorage::CONTEXT_COLUMN, Types::JSON, ['notnull' => false]);
         $table->setPrimaryKey(['id']);
         $table->addIndex(['object_class', 'object_id'], 'idx_'.$this->activityLogTable.'_object');
         $table->addIndex(['object_class', 'logged_at'], 'idx_'.$this->activityLogTable.'_logged_at');
@@ -75,6 +78,24 @@ final class DoctrineStorageInitializer implements StorageInitializerInterface
     {
         $this->initializeCurrentDataTrackerStorage($className);
         $this->connection->delete($this->currentDataTrackerTable, ['object_class' => $className]);
+    }
+
+    /**
+     * Upgrades an activity log table created by an older version.
+     */
+    private function addMissingActivityLogColumns(): void
+    {
+        $schemaManager = $this->connection->createSchemaManager();
+        $currentTable = $schemaManager->introspectTable($this->activityLogTable);
+
+        if ($currentTable->hasColumn(DoctrineActivityLogStorage::CONTEXT_COLUMN)) {
+            return;
+        }
+
+        $upgradedTable = clone $currentTable;
+        $upgradedTable->addColumn(DoctrineActivityLogStorage::CONTEXT_COLUMN, Types::JSON, ['notnull' => false]);
+
+        $schemaManager->alterTable($schemaManager->createComparator()->compareTables($currentTable, $upgradedTable));
     }
 
     private function tableExists(string $table): bool

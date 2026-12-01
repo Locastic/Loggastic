@@ -3,6 +3,7 @@
 namespace Locastic\Loggastic\Factory;
 
 use Locastic\Loggastic\Message\ActivityLogMessageInterface;
+use Locastic\Loggastic\Message\ContextAwareActivityLogMessageInterface;
 use Locastic\Loggastic\Model\Input\ActivityLogInput;
 use Locastic\Loggastic\Model\Input\ActivityLogInputInterface;
 
@@ -18,6 +19,10 @@ final class ActivityLogInputFactory implements ActivityLogInputFactoryInterface
         $activityLog->setObjectId($activityLogMessage->getObjectId());
         $activityLog->setRequestUrl($activityLogMessage->getRequestUrl());
         $activityLog->setUser($activityLogMessage->getUser());
+
+        if ($activityLogMessage instanceof ContextAwareActivityLogMessageInterface) {
+            $activityLog->setContext($activityLogMessage->getContext());
+        }
 
         return $activityLog;
     }

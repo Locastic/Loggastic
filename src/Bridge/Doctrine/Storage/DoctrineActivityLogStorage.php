@@ -3,7 +3,10 @@
 namespace Locastic\Loggastic\Bridge\Doctrine\Storage;
 
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Exception\InvalidFieldNameException;
 use Doctrine\DBAL\Types\Types;
+use Locastic\Loggastic\Exception\OutdatedStorageSchemaException;
+use Locastic\Loggastic\Model\ContextAwareLogInterface;
 use Locastic\Loggastic\Model\Input\ActivityLogInputInterface;
 use Locastic\Loggastic\Model\Output\ActivityLog;
 use Locastic\Loggastic\Model\Output\ActivityLogInterface;
@@ -17,6 +20,7 @@ use Locastic\Loggastic\Storage\ActivityLogStorageInterface;
 final class DoctrineActivityLogStorage implements ActivityLogStorageInterface
 {
     public const DEFAULT_TABLE = 'loggastic_activity_log';
+    public const CONTEXT_COLUMN = 'context_data';
 
     private const SORTABLE_FIELDS = ['loggedAt' => 'logged_at', 'action' => 'action', 'objectId' => 'object_id'];
 
@@ -28,7 +32,7 @@ final class DoctrineActivityLogStorage implements ActivityLogStorageInterface
 
     public function save(ActivityLogInputInterface $activityLog, string $className): void
     {
-        $this->connection->insert($this->table, [
+        $row = [
             'object_id' => $activityLog->getObjectId(),
             'object_class' => $className,
             'action' => $activityLog->getAction(),
@@ -36,9 +40,24 @@ final class DoctrineActivityLogStorage implements ActivityLogStorageInterface
             'data_changes' => $activityLog->getDataChanges(),
             'request_url' => $activityLog->getRequestUrl(),
             'user_data' => null !== $activityLog->getUser() ? json_encode($activityLog->getUser(), JSON_THROW_ON_ERROR) : null,
-        ], [
-            'logged_at' => Types::DATETIME_IMMUTABLE,
-        ]);
+        ];
+
+        // the context column is only written when there is context to save, so
+        // tables created before the column existed keep working until context is enabled
+        $context = $activityLog instanceof ContextAwareLogInterface ? $activityLog->getContext() : null;
+        if (null !== $context) {
+            $row[self::CONTEXT_COLUMN] = json_encode($context, JSON_THROW_ON_ERROR);
+        }
+
+        try {
+            $this->connection->insert($this->table, $row, ['logged_at' => Types::DATETIME_IMMUTABLE]);
+        } catch (InvalidFieldNameException $e) {
+            if (null === $context) {
+                throw $e;
+            }
+
+            throw OutdatedStorageSchemaException::missingColumn($this->table, self::CONTEXT_COLUMN, $e);
+        }
     }
 
     /**
@@ -106,6 +125,7 @@ final class DoctrineActivityLogStorage implements ActivityLogStorageInterface
         $activityLog->setDataChanges($row['data_changes']);
         $activityLog->setUser(null !== $row['user_data'] ? json_decode($row['user_data'], true, 512, JSON_THROW_ON_ERROR) : null);
         $activityLog->setRequestUrl($row['request_url']);
+        $activityLog->setContext(isset($row[self::CONTEXT_COLUMN]) ? json_decode($row[self::CONTEXT_COLUMN], true, 512, JSON_THROW_ON_ERROR) : null);
 
         return $activityLog;
     }

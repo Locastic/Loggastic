@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Activity log context: each activity log can hold additional data about how the change was made, available through the new `Locastic\Loggastic\Model\ContextAwareLogInterface::getContext()` on `ActivityLog` and `ActivityLogInput`
+- `context` configuration option with three opt-in values, all `false` by default: `ip_address` (client IP address), `user_agent` (User-Agent header) and `impersonator` (identifier of the original user during impersonation)
+- `Locastic\Loggastic\Context\ActivityLogContextProviderInterface` to save custom data with each activity log; implementations are autoconfigured with the `locastic_loggastic.context_provider` tag
+- `Locastic\Loggastic\Message\ContextAwareActivityLogMessageInterface`, implemented by the create, update and delete messages, so context can also be set from a `PreDispatchActivityLogMessageEvent` listener
+- Doctrine storage: nullable `context_data` JSON column on the activity log table; `locastic:activity-logs:create-loggable-indexes` adds the column to tables created by earlier versions and keeps the existing logs. Tables without the column keep working while no context is saved; saving context to such a table throws the new `OutdatedStorageSchemaException` with the command to run
+- `Locastic\Loggastic\Exception\LoggasticException` as the base class for exceptions thrown by the bundle
 - README: "How Loggastic compares" section with a comparison table against auditor-bundle (storage, logged fields, write path, related objects, test suites, log viewer, log cleanup)
 
 ### Changed

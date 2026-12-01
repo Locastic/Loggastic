@@ -57,6 +57,18 @@ class InMemoryStorageTest extends TestCase
         self::assertSame('https://example.com/posts/15', $log->getRequestUrl());
     }
 
+    public function testActivityLogContextRoundTrip(): void
+    {
+        $input = $this->createActivityLogInput('15', 'created', new \DateTime());
+        $input->setContext(['ipAddress' => '203.0.113.7']);
+
+        $this->activityLogStorage->save($input, 'Some\Class');
+        $this->activityLogStorage->save($this->createActivityLogInput('16', 'created', new \DateTime()), 'Some\Class');
+
+        self::assertSame(['ipAddress' => '203.0.113.7'], $this->activityLogStorage->findByClassAndObjectId('Some\Class', 15)[0]->getContext());
+        self::assertNull($this->activityLogStorage->findByClassAndObjectId('Some\Class', 16)[0]->getContext());
+    }
+
     public function testFindByClassFiltersSortsAndPaginates(): void
     {
         foreach ([['15', 'created', '10:00'], ['15', 'edited', '11:00'], ['16', 'created', '12:00'], ['15', 'deleted', '13:00']] as [$objectId, $action, $time]) {
