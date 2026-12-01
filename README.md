@@ -36,10 +36,24 @@ Installation
 
 `composer require locastic/loggastic`
 
+With [Symfony Flex](https://symfony.com/doc/current/setup/flex.html), Composer asks if it can run the recipe of the bundle, because the recipe comes from the community ("contrib") repository. Answer `y`. The recipe registers the bundle and creates `config/packages/loggastic.yaml` with `storage: doctrine`.
+
+The default answer is `n`, and an install with `--no-interaction` skips the question. In both cases, and in a project without Flex, the bundle is not registered. Register it yourself:
+
+```php
+// config/bundles.php
+return [
+    // ...
+    Locastic\Loggastic\LocasticLoggasticBundle::class => ['all' => true],
+];
+```
+
+To skip the question, allow community recipes in your project before you install the bundle: `composer config extra.symfony.allow-contrib true`.
+
 Quick start
 -----------
 
-Store the logs in the database your application already uses, so you need no extra infrastructure:
+Store the logs in the database your application already uses, so you need no extra infrastructure. The Flex recipe creates this file. If you did not run the recipe, create it yourself:
 
 ```yaml
 # config/packages/loggastic.yaml
@@ -263,9 +277,9 @@ Each activity log entry contains the following fields: `action` (`Created`, `Edi
 #### Display activity logs in Twig
 `Locastic\Loggastic\DataProvider\ActivityLogProviderInterface` service comes with a few useful methods for getting the activity logs data:
 ```php
-    public function getActivityLogsByClass(string $className, array $sort = []): array;
+    public function getActivityLogsByClass(string $className, array $sort = [], int $limit = 20, int $offset = 0): array;
 
-    public function getActivityLogsByClassAndId(string $className, $objectId, array $sort = []): array;
+    public function getActivityLogsByClassAndId(string $className, $objectId, array $sort = [], int $limit = 20, int $offset = 0): array;
 ```
 If you need to read logs directly from a specific Elasticsearch index, use
 `Locastic\Loggastic\Bridge\Elasticsearch\Storage\ElasticsearchActivityLogStorage::findByIndexAndObjectId()`.
@@ -286,19 +300,123 @@ Edited BlogPost with 1 ID at 02.01.2023 08:30:00 by admin
 Deleted BlogPost with 1 ID at 01.01.2023 12:00:00 by admin
 ```
 
-#### Expose activity logs as an API Platform endpoint (Elasticsearch storage)
-In order to display Loggastic activity logs in an ApiPlatform endpoint, you can use ApiPlatforms ElasticSearch integration (this approach only applies to the `elasticsearch` storage): https://api-platform.com/docs/core/elasticsearch/
+#### Expose activity logs as an API Platform endpoint (any storage)
+Loggastic has no dependency on API Platform. The examples in this section and in the next section are tested with API Platform 4.1, 4.2, 4.3, 4.4 and 5.0.
 
-Example for displaying activity logs in the ApiPlatform endpoint:
+API Platform declares its routes stateless by default, and Loggastic reads the current user for each activity log. If the firewall of your API uses the session, Symfony reports `Session was used while the request was declared stateless` for each API request that writes a log: as an exception in debug mode, as a log warning otherwise. Set `stateless: true` on that firewall, or set `stateless: false` in the API Platform defaults.
+
+A [state provider](https://api-platform.com/docs/core/state-providers/) that reads from `ActivityLogProviderInterface` works with the `doctrine` storage and with the `elasticsearch` storage. This example adds the `GET /blog_posts/{id}/activity_logs` endpoint. It returns the activity logs of one blog post, newest first.
+
+The API resource:
 ```php
+<?php
+
+namespace App\ApiResource;
+
+use ApiPlatform\Metadata\ApiProperty;
+use ApiPlatform\Metadata\ApiResource;
+use ApiPlatform\Metadata\GetCollection;
+use ApiPlatform\Metadata\Link;
+use App\Entity\BlogPost;
+use App\State\BlogPostActivityLogProvider;
+use Locastic\Loggastic\Model\Output\ActivityLog;
+
 #[ApiResource(
     operations: [
-        new Get(provider: ItemProvider::class),
+        new GetCollection(
+            uriTemplate: '/blog_posts/{id}/activity_logs',
+            uriVariables: ['id' => new Link(fromClass: BlogPost::class)],
+            provider: BlogPostActivityLogProvider::class,
+        ),
+    ],
+)]
+class BlogPostActivityLog extends ActivityLog
+{
+    #[ApiProperty(identifier: true)]
+    protected ?string $id = null;
+}
+```
+
+The state provider:
+```php
+<?php
+
+namespace App\State;
+
+use ApiPlatform\Metadata\Operation;
+use ApiPlatform\State\Pagination\Pagination;
+use ApiPlatform\State\ProviderInterface;
+use App\Entity\BlogPost;
+use Locastic\Loggastic\DataProvider\ActivityLogProviderInterface;
+
+final class BlogPostActivityLogProvider implements ProviderInterface
+{
+    public function __construct(
+        private readonly ActivityLogProviderInterface $activityLogProvider,
+        private readonly Pagination $pagination,
+    ) {
+    }
+
+    public function provide(Operation $operation, array $uriVariables = [], array $context = []): array
+    {
+        return $this->activityLogProvider->getActivityLogsByClassAndId(
+            BlogPost::class,
+            $uriVariables['id'],
+            ['loggedAt' => 'desc'],
+            $this->pagination->getLimit($operation, $context),
+            $this->pagination->getOffset($operation, $context),
+        );
+    }
+}
+```
+
+Limits of this approach:
+- The `page` query parameter works. But `totalItems` in the response is the number of logs on the returned page, not the number of all logs, because the storage has no count method.
+- There are no filters, for example by user, action or date. The storage reads activity logs by class, or by class and object ID. For the logs of all blog posts, call `getActivityLogsByClass()` in the provider.
+- There is no endpoint for one activity log, because the storage has no method that reads one log by its ID. API Platform gives each log in the response a generated `@id` (`/.well-known/genid/...`).
+
+Activity logs contain user data and the changed values. Protect the endpoint with the [`security` option](https://api-platform.com/docs/core/security/) of API Platform.
+
+#### Expose activity logs as an API Platform endpoint (Elasticsearch storage)
+With the `elasticsearch` storage, API Platform can also read the activity log indexes directly, through its Elasticsearch integration: https://api-platform.com/docs/core/elasticsearch/. This approach adds filters and a correct `totalItems` value. It only applies to the `elasticsearch` storage.
+
+Install the integration (`api-platform/core` already contains it):
+```bash
+composer require api-platform/elasticsearch
+```
+Set the Elasticsearch host for API Platform. This option is separate from `locastic_loggastic.elastic_host`:
+```yaml
+# config/packages/api_platform.yaml
+api_platform:
+    elasticsearch:
+        hosts: ['http://localhost:9200']
+```
+
+Example for displaying the activity logs of all loggable classes in the `GET /activity_logs` endpoint:
+```php
+<?php
+
+namespace App\ApiResource;
+
+use ApiPlatform\Elasticsearch\Filter\MatchFilter;
+use ApiPlatform\Elasticsearch\Filter\OrderFilter;
+use ApiPlatform\Elasticsearch\State\CollectionProvider;
+use ApiPlatform\Elasticsearch\State\Options;
+use ApiPlatform\Metadata\ApiFilter;
+use ApiPlatform\Metadata\ApiProperty;
+use ApiPlatform\Metadata\ApiResource;
+use ApiPlatform\Metadata\GetCollection;
+use Locastic\Loggastic\Model\Output\ActivityLog as BaseActivityLog;
+
+#[ApiResource(
+    operations: [
         new GetCollection(provider: CollectionProvider::class),
     ],
-    order: ["loggedAt" => "DESC"],
+    order: ['loggedAt' => 'DESC'],
     stateOptions: new Options(index: '*_activity_log'),
 )]
+#[ApiFilter(MatchFilter::class, properties: ['action', 'objectId'])]
+#[ApiFilter(OrderFilter::class, properties: ['loggedAt'])]
 class ActivityLog extends BaseActivityLog
 {
     #[ApiProperty(identifier: true)]
@@ -306,11 +424,41 @@ class ActivityLog extends BaseActivityLog
 }
 ```
 
-You can easily filter the results using the existing ApiPlatform filters: https://api-platform.com/docs/core/filters/. 
+The two `ApiFilter` lines add the query parameters `?action=Created`, `?objectId=15` and `?order[loggedAt]=asc`. You can add more of the existing ApiPlatform filters: https://api-platform.com/docs/core/filters/.
 If you want to have different fields in the response, use serialization groups or even create a custom DTO.
 
-Using `*_activity_log` index will return all activity logs. 
-If you want to return only logs for one entity, use the exact index name. For example if you only want to show `BlogPost` entity logs, use `blog_post_activity_log` index in `stateOptions` config.
+Using `*_activity_log` index will return all activity logs.
+An endpoint for one activity log (`new Get(provider: ItemProvider::class)`) does not work with an index pattern like `*_activity_log`: Elasticsearch reads a document by ID from one index only, so the endpoint returns 404.
+
+If you want to return only logs for one entity, use the exact index name. Then the endpoint for one activity log works too. For example if you only want to show `BlogPost` entity logs, use `blog_post_activity_log` index in `stateOptions` config:
+```php
+<?php
+
+namespace App\ApiResource;
+
+use ApiPlatform\Elasticsearch\State\CollectionProvider;
+use ApiPlatform\Elasticsearch\State\ItemProvider;
+use ApiPlatform\Elasticsearch\State\Options;
+use ApiPlatform\Metadata\ApiProperty;
+use ApiPlatform\Metadata\ApiResource;
+use ApiPlatform\Metadata\Get;
+use ApiPlatform\Metadata\GetCollection;
+use Locastic\Loggastic\Model\Output\ActivityLog as BaseActivityLog;
+
+#[ApiResource(
+    operations: [
+        new Get(provider: ItemProvider::class),
+        new GetCollection(provider: CollectionProvider::class),
+    ],
+    order: ['loggedAt' => 'DESC'],
+    stateOptions: new Options(index: 'blog_post_activity_log'),
+)]
+class BlogPostActivityLog extends BaseActivityLog
+{
+    #[ApiProperty(identifier: true)]
+    protected ?string $id = null;
+}
+```
 
 
 That's it!

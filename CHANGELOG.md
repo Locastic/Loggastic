@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- README: example that exposes activity logs as an API Platform endpoint with a state provider on top of `ActivityLogProviderInterface`; it works with the `doctrine` storage and with the `elasticsearch` storage
+- README: the API Platform examples are tested with API Platform 4.1, 4.2, 4.3, 4.4 and 5.0 (#31)
+- README: note about stateless API Platform routes and a firewall that uses the session
+
+### Changed
+- README: the installation section explains the Symfony Flex recipe (it registers the bundle and creates `config/packages/loggastic.yaml`) and shows how to register the bundle when the recipe did not run
+
+### Fixed
+- README: the API Platform example for the Elasticsearch storage declared an endpoint for one activity log on the `*_activity_log` index pattern, which always returned 404; the example now has the collection endpoint only, and a second example shows both endpoints on an exact index name
+- README: the `ActivityLogProviderInterface` method signatures now show the `$limit` and `$offset` parameters
+
 ## [2.2.0] - 2026-12-01
 
 ### Added
