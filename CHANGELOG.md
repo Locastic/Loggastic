@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Locastic\Loggastic\Context\McpContextProvider`, the context provider of the `context.mcp` option
 - README: section about saving which AI agent made a change
 
+### Fixed
+- README: the Twig example for activity logs used `log.objectType`, which does not exist, and failed in debug mode. It now shows the short class name from `objectClass`. It also shows `system` for a log without a logged-in user, where `log.user.username` failed in debug mode
+
 ## [2.2.1] - 2026-12-02
 
 ### Added
