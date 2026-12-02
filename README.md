@@ -246,6 +246,31 @@ class Tag
 }
 ```
 
+#### Saving the logged-in user
+
+Each activity log saves the user who made the change. Loggastic normalizes the logged-in user with the `activity_log` serialization group, so it saves only the fields of your user class that have this group:
+
+```php
+<?php
+
+namespace App\Entity;
+
+use Symfony\Component\Security\Core\User\UserInterface;
+use Symfony\Component\Serializer\Attribute\Groups;
+
+class User implements UserInterface
+{
+    #[Groups(groups: ['activity_log'])]
+    private string $username;
+
+    // ...
+}
+```
+
+The `user` field of the activity log is then `{"username": "admin"}`. Without the group, it is an empty array, and `log.user.username` in the examples below does not exist. When no user is logged in, for example in a console command, `user` is `null`.
+
+Put the group only on the fields that identify the user, such as the username or the ID. Loggastic copies every field with this group into each activity log.
+
 ### 3. Initialize the storage
 
 Create the database tables or Elasticsearch indexes for your loggable classes:
@@ -265,7 +290,7 @@ Here are the examples for displaying activity logs in twig or as Api endpoints:
 
 #### The activity log record
 
-Each activity log entry contains the following fields: `action` (`Created`, `Edited`, `Deleted` or a custom action name), `loggedAt` (UTC timestamp), `objectId`, `objectClass` (the class of the loggable entity), `user` (data about the authenticated user, e.g. `user.username`), `requestUrl`, `context` (optional request data such as the IP address, `null` unless you turn it on, see [Saving request context](#saving-request-context-ip-address-user-agent-impersonator-custom-data)) and `dataChanges`. For edit actions `dataChanges` holds only the modified fields, split into the values before and after the change:
+Each activity log entry contains the following fields: `action` (`Created`, `Edited`, `Deleted` or a custom action name), `loggedAt` (UTC timestamp), `objectId`, `objectClass` (the class of the loggable entity), `user` (the fields of the logged-in user that have the `activity_log` serialization group, e.g. `user.username`, see [Saving the logged-in user](#saving-the-logged-in-user)), `requestUrl`, `context` (optional request data such as the IP address, `null` unless you turn it on, see [Saving request context](#saving-request-context-ip-address-user-agent-impersonator-custom-data)) and `dataChanges`. For edit actions `dataChanges` holds only the modified fields, split into the values before and after the change:
 
 ```json
 {
