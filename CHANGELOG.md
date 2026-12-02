@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - README: example that exposes activity logs as an API Platform endpoint with a state provider on top of `ActivityLogProviderInterface`; it works with the `doctrine` storage and with the `elasticsearch` storage
 - README: the API Platform examples are tested with API Platform 4.1, 4.2, 4.3, 4.4 and 5.0 (#31)
 - README: note about stateless API Platform routes and a firewall that uses the session
+- README: section "Saving the logged-in user": the `activity_log` serialization group selects the fields of the logged-in user that are saved with each activity log; without the group, the `user` field is an empty array
 
 ### Changed
 - README: the installation section explains the Symfony Flex recipe (it registers the bundle and creates `config/packages/loggastic.yaml`) and shows how to register the bundle when the recipe did not run
