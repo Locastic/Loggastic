@@ -12,11 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Locastic\Loggastic\Context\McpContextProvider`, the context provider of the `context.mcp` option
 - README: section about saving which AI agent made a change
 - `DoctrineStorageInitializer::configureSchema()`: adds the two tables to a schema of the storage connection
+- Skill for coding agents in `skills/loggastic/SKILL.md` (Agent Skills format): make an entity loggable, prepare the storage, read and show activity logs
+- `INSTRUCTIONS.md`: short rules for coding agents
+- `composer.json`: `extra.ai-mate` section, so Symfony AI Mate (`vendor/bin/mate discover`) installs the skill as `mate-loggastic` and adds the rules to `mate/AGENT_INSTRUCTIONS.md`. No new dependency
+- README: section "Using Loggastic with coding agents", with and without Symfony AI Mate
+- `context7.json`: rule about the `activity_log` serialization group of the logged-in user
 
 ### Fixed
 - Doctrine storage: `doctrine:schema:update`, `doctrine:migrations:diff` and `make:migration` generated `DROP TABLE` for the `loggastic_activity_log` and `loggastic_current_data_tracker` tables, so running the migration deleted all activity logs. The new `Locastic\Loggastic\Bridge\Doctrine\Storage\DoctrineStorageSchemaListener` adds the two tables to the schema that the ORM generates, as Symfony Messenger does for its table. The schema tools now keep the tables and create them when they are missing. A table that the `schema_filter` of the connection hides stays out. If you generated a migration with an earlier version, remove its `DROP TABLE` lines for these tables before you run it
-
-### Fixed
 - README: the Twig example for activity logs used `log.objectType`, which does not exist, and failed in debug mode. It now shows the short class name from `objectClass`. It also shows `system` for a log without a logged-in user, where `log.user.username` failed in debug mode
 
 ## [2.2.1] - 2026-12-02

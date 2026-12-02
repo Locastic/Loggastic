@@ -97,6 +97,28 @@ $activityLogs = $activityLogProvider->getActivityLogsByClassAndId(BlogPost::clas
 
 Without the `storage` option, logs are stored in Elasticsearch, which is the default (see [Choose your storage](#choose-your-storage)). The rest of this README covers each step in detail.
 
+Using Loggastic with coding agents
+----------------------------------
+
+Loggastic ships a skill and short instructions for coding agents such as Claude Code, Codex and GitHub Copilot. The skill tells the agent how to make an entity loggable, prepare the storage, and read the activity logs.
+
+With [Symfony AI Mate](https://symfony.com/doc/current/ai/components/mate.html) in your project, run:
+
+```bash
+vendor/bin/mate discover
+```
+
+Mate installs the skill as `mate-loggastic` in `.agents/skills/` and `.claude/skills/`, and adds the instructions to `mate/AGENT_INSTRUCTIONS.md`.
+
+Without Mate, copy the skill folder into the skills folder of your agent, for example for Claude Code:
+
+```bash
+mkdir -p .claude/skills
+cp -r vendor/locastic/loggastic/skills/loggastic .claude/skills/
+```
+
+Codex and GitHub Copilot read `.agents/skills/`. Copy the folder again after you update Loggastic.
+
 How Loggastic compares
 ----------------------
 

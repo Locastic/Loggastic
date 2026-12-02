@@ -14,6 +14,7 @@
     "Read activity logs through the ActivityLogProviderInterface service instead of querying the storage backend directly.",
     "For a custom storage backend, implement ActivityLogStorageInterface, CurrentDataTrackerStorageInterface and StorageInitializerInterface, and alias the three interfaces to your services.",
     "The dataChanges field of an activity log holds two objects, previousValues and currentValues, each listing only the modified fields. It is not structured as per-field old/new pairs.",
+    "Each activity log saves only the fields of the logged-in user class that have the activity_log serialization group, for example #[Groups(['activity_log'])] on the username. Without the group, the user value of each log is an empty array.",
     "To record which AI agent changed data through an MCP tool (API Platform MCP or symfony/mcp-bundle), set locastic_loggastic.context.mcp: true. Each activity log of a tool call then has mcpTool, mcpClientName and mcpClientVersion in its context. The option needs symfony/mcp-bundle with mcp/sdk 0.9 or later."
   ],
   "previousVersions": [
