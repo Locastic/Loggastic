@@ -28,3 +28,5 @@ when@in_memory_storage: *test_framework
 when@doctrine_storage: *test_framework
 
 when@activity_log_context: *test_framework
+
+when@mcp_context: *test_framework

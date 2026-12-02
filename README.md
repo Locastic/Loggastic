@@ -564,6 +564,8 @@ locastic_loggastic:
         ip_address: false
         user_agent: false
         impersonator: false
+        # MCP tool and MCP client (AI agent) of an MCP tool call, needs symfony/mcp-bundle
+        mcp: false
 ```
 
 ### Elasticsearch connection options
@@ -846,6 +848,26 @@ Read the context from the activity log:
 {% endfor %}
 ```
 `Locastic\Loggastic\Model\Output\ActivityLog` implements `Locastic\Loggastic\Model\ContextAwareLogInterface`. Logs saved without context return `null` from `getContext()`.
+
+**Saving which AI agent made a change (MCP)**
+
+An AI agent can change data through an MCP tool: an API Platform MCP tool (`#[McpTool]`, `#[ApiResource(mcp: [...])]`) or a `symfony/mcp-bundle` tool. The activity log of such a change saves the user of the security token, or no user over stdio. Nothing in it shows that an agent made the change. Turn on the `mcp` option to save the tool and the agent app:
+```yaml
+# config/packages/loggastic.yaml
+locastic_loggastic:
+    context:
+        mcp: true
+```
+Each activity log of a tool call then has a context like this:
+```json
+{"mcpTool": "update_product_price", "mcpClientName": "my-agent", "mcpClientVersion": "1.4.0"}
+```
+- `mcpTool`: the name of the MCP tool that made the change.
+- `mcpClientName` and `mcpClientVersion`: the name and the version that the MCP client (the agent app) reports about itself.
+
+The client name and version come from the agent app and are not a verified identity. The `user` of the log stays the user of the security token. Each value is left out when it is not available. Changes that do not come from an MCP tool call, for example in a controller or a console command, get no MCP values.
+
+The option needs `symfony/mcp-bundle` 0.15 or later (`mcp/sdk` 0.9 or later). API Platform MCP uses the same bundle. Loggastic reads the values from the events of the MCP SDK, so the option works over HTTP and over stdio (`bin/console mcp:server`), and with each MCP protocol version that the SDK supports. Clients that use a protocol version before 2026-07-28 send their name and version only when they connect. Loggastic then reads them from the MCP session.
 
 **Custom data**
 

@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Locastic\Loggastic;
 
 use Locastic\Loggastic\Context\ActivityLogContextProviderInterface;
+use Locastic\Loggastic\Context\McpContextProvider;
 use Locastic\Loggastic\Context\RequestContextProvider;
 use Locastic\Loggastic\Metadata\Extractor\XmlLoggableExtractor;
 use Locastic\Loggastic\Metadata\Extractor\YamlLoggableExtractor;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
+use Symfony\Component\Config\Resource\ClassExistenceResource;
 use Symfony\Component\Config\Resource\DirectoryResource;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Definition;
@@ -46,6 +48,10 @@ final class LocasticLoggasticBundle extends AbstractBundle
             ->setArgument('$userAgentEnabled', $config['context']['user_agent'])
             ->setArgument('$impersonatorEnabled', $config['context']['impersonator']);
 
+        if ($config['context']['mcp']) {
+            $this->loadMcpContext($builder);
+        }
+
         $this->loadStorage($config, $container, $builder);
 
         // load loggable resources
@@ -69,6 +75,25 @@ final class LocasticLoggasticBundle extends AbstractBundle
         if ($config['default_doctrine_subscriber']) {
             $container->import('../config/activity_log_doctrine_subscriber.yaml');
         }
+    }
+
+    /**
+     * Registers the MCP context provider as a listener for the events of
+     * mcp/sdk. The configuration makes sure that mcp/sdk is installed. The
+     * events are in Mcp\Server\Event since mcp/sdk 0.10, in Mcp\Event before.
+     */
+    private function loadMcpContext(ContainerBuilder $builder): void
+    {
+        $builder->addResource(new ClassExistenceResource('Mcp\Server\Event\RequestEvent'));
+
+        $eventNamespace = class_exists('Mcp\Server\Event\RequestEvent') ? 'Mcp\Server\Event\\' : 'Mcp\Event\\';
+
+        $builder->register(McpContextProvider::class, McpContextProvider::class)
+            ->addTag('locastic_loggastic.context_provider')
+            ->addTag('kernel.reset', ['method' => 'reset'])
+            ->addTag('kernel.event_listener', ['event' => $eventNamespace.'RequestEvent', 'method' => 'onMcpRequest'])
+            ->addTag('kernel.event_listener', ['event' => $eventNamespace.'ResponseEvent', 'method' => 'onMcpResponse'])
+            ->addTag('kernel.event_listener', ['event' => $eventNamespace.'ErrorEvent', 'method' => 'onMcpResponse']);
     }
 
     /**

@@ -23,3 +23,9 @@ when@activity_log_context:
     services:
         Locastic\Loggastic\Tests\Fixtures\App\Context\TenantContextProvider:
             autoconfigure: true
+
+when@mcp_context:
+    locastic_loggastic:
+        storage: in_memory
+        context:
+            mcp: true

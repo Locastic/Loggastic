@@ -55,7 +55,8 @@
     "phpstan/extension-installer": "^1.4",
     "friendsofphp/php-cs-fixer": "^3.95",
     "symfony/http-client": "^6.4 || ^7.0 || ^8.0",
-    "nyholm/psr7": "^1.8"
+    "nyholm/psr7": "^1.8",
+    "mcp/sdk": "^0.9 || ^0.10"
   },
   "prefer-stable": true,
   "autoload": {
@@ -75,7 +76,8 @@
   },
   "suggest": {
     "doctrine/annotations": "To configure loggable classes with the legacy @Loggable annotation (deprecated, use the PHP attribute instead)",
-    "symfony/http-client": "A PSR-18 HTTP client implementation is required by the Elasticsearch client (any PSR-18 implementation works)"
+    "symfony/http-client": "A PSR-18 HTTP client implementation is required by the Elasticsearch client (any PSR-18 implementation works)",
+    "symfony/mcp-bundle": "To save the MCP tool and the MCP client (AI agent) with each activity log of an MCP tool call (context.mcp option, needs mcp/sdk 0.9 or later)"
   },
   "config": {
     "allow-plugins": {
