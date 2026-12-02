@@ -8,9 +8,11 @@ use Locastic\Loggastic\Context\ActivityLogContextProviderInterface;
 use Locastic\Loggastic\Context\RequestContextProvider;
 use Locastic\Loggastic\Metadata\Extractor\XmlLoggableExtractor;
 use Locastic\Loggastic\Metadata\Extractor\YamlLoggableExtractor;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
 use Symfony\Component\Config\Resource\DirectoryResource;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Exception\RuntimeException;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\Finder\Finder;
@@ -51,6 +53,14 @@ final class LocasticLoggasticBundle extends AbstractBundle
 
         $container->import('../config/loggable_context.yaml');
         $builder->setParameter('locastic_activity_log.dir.loggable_classes', $loggableClasses['dir']);
+
+        // A change in the loggable paths rebuilds the container in debug mode, but
+        // cache.system survives the rebuild, so a new or changed #[Loggable] class
+        // would be ignored until cache:clear. Keep the collection in memory only.
+        if ($builder->getParameter('kernel.debug')) {
+            $builder->getDefinition('locastic_activity_log.metadata.loggable.context_collection_factory.cached')
+                ->replaceArgument(1, new Definition(ArrayAdapter::class, [0, false]));
+        }
 
         $container->import('../config/metadata.yaml');
         $builder->getDefinition(XmlLoggableExtractor::class)->replaceArgument(0, $loggableClasses['xml']);
