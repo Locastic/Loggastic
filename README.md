@@ -153,6 +153,8 @@ loggastic_current_data_tracker
     unique index on (object_class, object_id)
 ```
 
+Doctrine also knows the two tables. `doctrine:schema:update`, `doctrine:migrations:diff` and `make:migration` keep them, and they create the tables when the database has none. So you can create the tables with a migration or with the command. A table that your `schema_filter` hides stays out of the migrations.
+
 For test suites there is also an `in_memory` storage that keeps logs in the PHP process, so the full logging flow runs without any external service.
 
 Making your entity loggable

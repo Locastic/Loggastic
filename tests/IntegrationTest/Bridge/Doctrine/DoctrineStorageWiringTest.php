@@ -5,6 +5,7 @@ namespace Locastic\Loggastic\Tests\IntegrationTest\Bridge\Doctrine;
 use Locastic\Loggastic\Bridge\Doctrine\Storage\DoctrineActivityLogStorage;
 use Locastic\Loggastic\Bridge\Doctrine\Storage\DoctrineCurrentDataTrackerStorage;
 use Locastic\Loggastic\Bridge\Doctrine\Storage\DoctrineStorageInitializer;
+use Locastic\Loggastic\Bridge\Doctrine\Storage\DoctrineStorageSchemaListener;
 use Locastic\Loggastic\Bridge\Elasticsearch\ElasticsearchService;
 use Locastic\Loggastic\Storage\ActivityLogStorageInterface;
 use Locastic\Loggastic\Storage\CurrentDataTrackerStorageInterface;
@@ -43,5 +44,12 @@ class DoctrineStorageWiringTest extends KernelTestCase
     public function testElasticsearchServicesAreNotRegistered(): void
     {
         self::assertFalse(self::getContainer()->has(ElasticsearchService::class));
+    }
+
+    public function testSchemaListenerIsCalledWhenTheOrmGeneratesTheSchema(): void
+    {
+        $listeners = self::getContainer()->get('doctrine.orm.entity_manager')->getEventManager()->getListeners('postGenerateSchema');
+
+        self::assertNotEmpty(array_filter($listeners, static fn (object $listener): bool => $listener instanceof DoctrineStorageSchemaListener));
     }
 }
