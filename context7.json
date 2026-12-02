@@ -13,7 +13,8 @@
     "After configuring loggable entities, initialize the storage with bin/console locastic:activity-logs:create-loggable-indexes, then bin/console locastic:activity-logs:populate-current-data-trackers if data already exists.",
     "Read activity logs through the ActivityLogProviderInterface service instead of querying the storage backend directly.",
     "For a custom storage backend, implement ActivityLogStorageInterface, CurrentDataTrackerStorageInterface and StorageInitializerInterface, and alias the three interfaces to your services.",
-    "The dataChanges field of an activity log holds two objects, previousValues and currentValues, each listing only the modified fields. It is not structured as per-field old/new pairs."
+    "The dataChanges field of an activity log holds two objects, previousValues and currentValues, each listing only the modified fields. It is not structured as per-field old/new pairs.",
+    "To record which AI agent changed data through an MCP tool (API Platform MCP or symfony/mcp-bundle), set locastic_loggastic.context.mcp: true. Each activity log of a tool call then has mcpTool, mcpClientName and mcpClientVersion in its context. The option needs symfony/mcp-bundle with mcp/sdk 0.9 or later."
   ],
   "previousVersions": [
     { "tag": "v2.1.0" },

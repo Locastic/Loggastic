@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `context.mcp` configuration option, `false` by default: when an MCP tool call makes the change, each activity log saves the tool name (`mcpTool`) and the name and version of the MCP client, the AI agent app (`mcpClientName`, `mcpClientVersion`). It works for API Platform MCP tools and `symfony/mcp-bundle` tools, over HTTP and stdio, and with all MCP protocol versions that `mcp/sdk` supports (2024-11-05 to 2026-07-28). Each value is left out when it is not available, and all values are left out when the change does not come from an MCP tool call. The option needs `symfony/mcp-bundle` (`mcp/sdk` 0.9 or later), which stays an optional dependency
+- `Locastic\Loggastic\Context\McpContextProvider`, the context provider of the `context.mcp` option
+- README: section about saving which AI agent made a change
+
 ## [2.2.1] - 2026-12-02
 
 ### Added
