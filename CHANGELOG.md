@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - README: the installation section explains the Symfony Flex recipe (it registers the bundle and creates `config/packages/loggastic.yaml`) and shows how to register the bundle when the recipe did not run
 
 ### Fixed
+- The Doctrine listener no longer writes an `objectId` property on each deleted entity to keep its identifier until the delete is logged. PHP 8.2 and later reported "Creation of dynamic property ... is deprecated" for every deleted entity, also for entities that are not loggable. An entity with its own `objectId` property had its value overwritten, or the delete failed when the property was not public
+- In debug mode, a new or changed `#[Loggable]` class was ignored until `cache:clear`. The list of loggable classes was kept in the `cache.system` pool, which survives the container rebuild after a change in the loggable paths. In debug mode the list is now kept in memory for the current process only. Without debug mode nothing changes
 - README: the API Platform example for the Elasticsearch storage declared an endpoint for one activity log on the `*_activity_log` index pattern, which always returned 404; the example now has the collection endpoint only, and a second example shows both endpoints on an exact index name
 - README: the `ActivityLogProviderInterface` method signatures now show the `$limit` and `$offset` parameters
 

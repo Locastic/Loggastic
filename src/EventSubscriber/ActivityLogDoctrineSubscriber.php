@@ -17,22 +17,33 @@ final class ActivityLogDoctrineSubscriber
 {
     private array $persistedEntities = [];
 
+    /**
+     * Identifiers of the entities that are being removed. Doctrine clears a
+     * generated identifier before postRemove, so it is kept here from preRemove.
+     *
+     * @var \WeakMap<object, mixed>
+     */
+    private \WeakMap $removedObjectIds;
+
     public function __construct(
         private readonly ActivityLoggerInterface $activityLogger,
     ) {
+        $this->removedObjectIds = new \WeakMap();
     }
 
     public function preRemove(PreRemoveEventArgs $args): void
     {
         $item = $args->getObject();
-        $item->objectId = $item->getId();
+        $this->removedObjectIds[$item] = $item->getId();
     }
 
     public function postRemove(PostRemoveEventArgs $args): void
     {
         $item = $args->getObject();
+        $objectId = $this->removedObjectIds[$item] ?? null;
+        unset($this->removedObjectIds[$item]);
 
-        $this->activityLogger->logDeletedItem($item, $item->objectId, ClassUtils::getClass($item));
+        $this->activityLogger->logDeletedItem($item, $objectId, ClassUtils::getClass($item));
     }
 
     public function postUpdate(PostUpdateEventArgs $args): void
