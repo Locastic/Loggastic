@@ -6,3 +6,11 @@ parameters:
     paths:
         - src
     treatPhpDocTypesAsCertain: false
+    ignoreErrors:
+        # DBAL 3 returns null from Configuration::getSchemaAssetsFilter() when no filter is set. PHPStan sees only the
+        # installed DBAL 4, where the filter is never null. The check is needed while composer.json allows DBAL 3.
+        -
+            identifier: identical.alwaysFalse
+            path: src/Bridge/Doctrine/Storage/DoctrineStorageInitializer.php
+            count: 1
+            reportUnmatched: false

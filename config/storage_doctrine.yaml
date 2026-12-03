@@ -8,6 +8,12 @@ services:
     Locastic\Loggastic\Bridge\Doctrine\Storage\DoctrineStorageInitializer:
         autowire: true
 
+    # Keeps the two tables in doctrine:schema:update and migration diffs, so they never drop the tables.
+    Locastic\Loggastic\Bridge\Doctrine\Storage\DoctrineStorageSchemaListener:
+        autowire: true
+        tags:
+            - { name: doctrine.event_listener, event: postGenerateSchema }
+
     Locastic\Loggastic\Storage\ActivityLogStorageInterface:
         alias: 'Locastic\Loggastic\Bridge\Doctrine\Storage\DoctrineActivityLogStorage'
 

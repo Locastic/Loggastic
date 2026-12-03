@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `context.mcp` configuration option, `false` by default: when an MCP tool call makes the change, each activity log saves the tool name (`mcpTool`) and the name and version of the MCP client, the AI agent app (`mcpClientName`, `mcpClientVersion`). It works for API Platform MCP tools and `symfony/mcp-bundle` tools, over HTTP and stdio, and with all MCP protocol versions that `mcp/sdk` supports (2024-11-05 to 2026-07-28). Each value is left out when it is not available, and all values are left out when the change does not come from an MCP tool call. The option needs `symfony/mcp-bundle` (`mcp/sdk` 0.9 or later), which stays an optional dependency
 - `Locastic\Loggastic\Context\McpContextProvider`, the context provider of the `context.mcp` option
 - README: section about saving which AI agent made a change
+- `DoctrineStorageInitializer::configureSchema()`: adds the two tables to a schema of the storage connection
+
+### Fixed
+- Doctrine storage: `doctrine:schema:update`, `doctrine:migrations:diff` and `make:migration` generated `DROP TABLE` for the `loggastic_activity_log` and `loggastic_current_data_tracker` tables, so running the migration deleted all activity logs. The new `Locastic\Loggastic\Bridge\Doctrine\Storage\DoctrineStorageSchemaListener` adds the two tables to the schema that the ORM generates, as Symfony Messenger does for its table. The schema tools now keep the tables and create them when they are missing. A table that the `schema_filter` of the connection hides stays out. If you generated a migration with an earlier version, remove its `DROP TABLE` lines for these tables before you run it
 
 ## [2.2.1] - 2026-12-02
 
