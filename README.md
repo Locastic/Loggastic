@@ -315,9 +315,11 @@ Use them to fetch the activity logs from the configured storage and display them
 Activity logs for Blog Posts:
 <br>
 {% for log in activityLogs %}
-    {{ log.action }} {{ log.objectType }} with {{ log.objectId }} ID at {{ log.loggedAt|date('d.m.Y H:i:s') }} by {{ log.user.username }}
+    {{ log.action }} {{ log.objectClass|split('\\')|last }} with {{ log.objectId }} ID at {{ log.loggedAt|date('d.m.Y H:i:s') }} by {{ log.user.username ?? 'system' }}
 {% endfor %}
 ```
+`objectClass` holds the full class name, so the `split` and `last` filters show only the short name. A log without a logged-in user, for example from a console command, shows `system`.
+
 The output would look something like this:
 ```text
 Activity logs for Blog Posts:
