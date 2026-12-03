@@ -18,6 +18,7 @@
     "To record which AI agent changed data through an MCP tool (API Platform MCP or symfony/mcp-bundle), set locastic_loggastic.context.mcp: true. Each activity log of a tool call then has mcpTool, mcpClientName and mcpClientVersion in its context. The option needs symfony/mcp-bundle with mcp/sdk 0.9 or later."
   ],
   "previousVersions": [
+    { "tag": "v2.2.1" },
     { "tag": "v2.1.0" },
     { "tag": "v2.0.0" },
     { "tag": "v1.2.0" }
