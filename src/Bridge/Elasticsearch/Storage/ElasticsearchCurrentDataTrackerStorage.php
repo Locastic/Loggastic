@@ -4,6 +4,7 @@ namespace Locastic\Loggastic\Bridge\Elasticsearch\Storage;
 
 use Locastic\Loggastic\Bridge\Elasticsearch\Context\ElasticsearchContextFactoryInterface;
 use Locastic\Loggastic\Bridge\Elasticsearch\ElasticsearchServiceInterface;
+use Locastic\Loggastic\Bridge\Elasticsearch\Query\ElasticsearchExactMatchQuery;
 use Locastic\Loggastic\Model\Input\CurrentDataTrackerInputInterface;
 use Locastic\Loggastic\Model\Output\CurrentDataTracker;
 use Locastic\Loggastic\Model\Output\CurrentDataTrackerInterface;
@@ -45,9 +46,8 @@ final class ElasticsearchCurrentDataTrackerStorage implements CurrentDataTracker
     {
         $elasticContext = $this->elasticsearchContextFactory->create($className);
 
-        $body = [
-            'query' => ['term' => ['objectId' => $objectId]],
-        ];
+        // the complete object ID: "15" must not find the tracker of "15-b"
+        $body = ElasticsearchExactMatchQuery::createBody(['objectId' => $objectId]);
 
         // todo move class to config
         return $this->elasticsearchService->getItemByQuery(

@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Elasticsearch storage: reads by object ID compared words and not the complete ID, because the default index mapping saves `objectId` as analyzed text. `ActivityLogProviderInterface::getActivityLogsByClassAndId()` for the ID `15` also returned the logs of the ID `15-b`, and it returned nothing for an ID such as `15-b` or a UUID. The read of the current data tracker had the same defect, so the bundle did not log an update of an object that has such an ID, or an ID that is one word of a different ID. The reads now find only the complete object ID, with the letter case as saved. They work on existing indexes, and a reindex is not necessary. The `doctrine` and `in_memory` storages did not have this defect
+- Upgrade note for the fix above: the updates that were not logged did not update the current data tracker. Thus, after the upgrade, the first `Edited` log of such an object shows all changes since its last saved tracker. To start from the current data instead, run `bin/console locastic:activity-logs:populate-current-data-trackers` for the class after the upgrade
+- Upgrade note for the fix above: the exact reads use an Elasticsearch runtime field with a Painless script, on top of a phrase query on the indexed field. Elasticsearch permits both by default. A server that does not permit them (`search.allow_expensive_queries: false`, or `script.allowed_types` or `script.allowed_contexts` without inline scripts for runtime fields) gets the phrase query alone, so the reads do not fail there. On such a server the reads find an ID such as `15-b` or a UUID, but the ID `15` still also finds `15-b`, and the letter case is not compared
+
 ## [2.3.0] - 2026-12-03
 
 ### Added
