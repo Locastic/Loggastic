@@ -72,16 +72,15 @@ final class ElasticsearchActivityLogStorage implements ActivityLogStorageInterfa
      */
     public function findByIndexAndObjectId(string $index, mixed $objectId, array $sort = [], int $limit = 20, int $offset = 0): array
     {
+        $body = ['sort' => $sort] + ElasticsearchExactMatchQuery::createBody(['objectId' => $objectId]);
+
         // todo move class to config
-        return ElasticsearchExactMatchQuery::search(
-            ['objectId' => $objectId],
-            fn (array $body): array => $this->elasticsearchService->getCollection(
-                $index,
-                ActivityLog::class,
-                ['sort' => $sort] + $body,
-                $limit,
-                $offset
-            )
+        return $this->elasticsearchService->getCollection(
+            $index,
+            ActivityLog::class,
+            $body,
+            $limit,
+            $offset
         );
     }
 }

@@ -2,6 +2,8 @@
 
 namespace Locastic\Loggastic\Bridge\Elasticsearch;
 
+use Elastic\Elasticsearch\Exception\ClientResponseException;
+use Locastic\Loggastic\Bridge\Elasticsearch\Query\ElasticsearchExactMatchQuery;
 use Locastic\Loggastic\Serializer\Traits\NormalizationContextTrait;
 use Symfony\Component\Serializer\Normalizer\AbstractNormalizer;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
@@ -78,7 +80,7 @@ final class ElasticsearchService implements ElasticsearchServiceInterface
 
     public function getItemByQuery(string $index, string $denormalizeToClass, array $body = []): mixed
     {
-        $documents = $this->elasticsearchClient->getClient()->search([
+        $documents = $this->search([
             'index' => $index,
             'body' => $body,
         ]);
@@ -110,7 +112,7 @@ final class ElasticsearchService implements ElasticsearchServiceInterface
 
     public function getCollection(string $index, string $denormalizeToClass, array $body = [], $limit = 20, $offset = 0): array
     {
-        $documents = $this->elasticsearchClient->getClient()->search([
+        $documents = $this->search([
             'index' => $index,
             'from' => $offset,
             'size' => $limit,
@@ -124,5 +126,31 @@ final class ElasticsearchService implements ElasticsearchServiceInterface
         }
 
         return $results;
+    }
+
+    /**
+     * Runs a search. If the server does not permit the exact checks of the
+     * search body (see ElasticsearchExactMatchQuery), runs the search again
+     * with no exact checks, so the read does not fail on such a server.
+     *
+     * @param array<string, mixed> $request
+     */
+    private function search(array $request): mixed
+    {
+        $client = $this->elasticsearchClient->getClient();
+
+        try {
+            return $client->search($request);
+        } catch (ClientResponseException $exception) {
+            $body = $request['body'] ?? [];
+
+            if (!ElasticsearchExactMatchQuery::hasExactChecks($body) || !ElasticsearchExactMatchQuery::isRejectedByServer($exception)) {
+                throw $exception;
+            }
+
+            $request['body'] = ElasticsearchExactMatchQuery::removeExactChecks($body);
+        }
+
+        return $client->search($request);
     }
 }

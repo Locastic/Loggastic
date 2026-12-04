@@ -21,9 +21,10 @@ namespace Locastic\Loggastic\Bridge\Elasticsearch\Query;
  * read all documents of the index.
  *
  * A server can reject queries on runtime fields or their script, for example
- * with "search.allow_expensive_queries: false". search() then uses the phrase
- * query alone, so a read does not fail there. That result is not exact for
- * values that have the same words.
+ * with "search.allow_expensive_queries: false". ElasticsearchService then runs
+ * the search again with the phrase queries alone (removeExactChecks()), so a
+ * read does not fail there. That result is not exact for values that have the
+ * same words.
  *
  * @internal
  */
@@ -48,42 +49,6 @@ final class ElasticsearchExactMatchQuery
      * compiles it one time. The field path is a script parameter.
      */
     private const SOURCE_VALUE_SCRIPT = 'def v = params._source; for (def k : params.path) { if (v instanceof Map) { v = v[k]; } else { v = null; break; } } if (v instanceof String || v instanceof Integer || v instanceof Long) { emit(v.toString()); }';
-
-    /**
-     * Runs a search with the exact body. If the server does not permit the
-     * exact check, runs the search again with the indexed checks alone.
-     * All other errors go to the caller.
-     *
-     * @template T
-     *
-     * @param array<string, mixed>              $values the complete values by field path, for example ['objectId' => '15-b']
-     * @param callable(array<string, mixed>): T $search receives the search body, returns the result of the search
-     *
-     * @return T
-     */
-    public static function search(array $values, callable $search): mixed
-    {
-        try {
-            return $search(self::createBody($values));
-        } catch (\Exception $exception) {
-            if (!self::isRejectedExactCheck($exception)) {
-                throw $exception;
-            }
-        }
-
-        return $search(self::createIndexedBody($values));
-    }
-
-    private static function isRejectedExactCheck(\Exception $exception): bool
-    {
-        foreach (self::REJECTION_REASONS as $reason) {
-            if (str_contains($exception->getMessage(), $reason)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
 
     /**
      * @param array<string, mixed> $values the complete values by field path, for example ['objectId' => '15-b'] or ['user.username' => 'ana']
@@ -117,23 +82,94 @@ final class ElasticsearchExactMatchQuery
     }
 
     /**
-     * The body with the indexed checks alone. It has no runtime field and no
-     * script. It compares the words of each value in their sequence: "15" also
-     * finds "15-b", and "abc" also finds "ABC".
+     * Tells if a search body has exact checks of this class.
      *
-     * @param array<string, mixed> $values the complete values by field path
-     *
-     * @return array{query: array{bool: array{filter: array<int, array<string, mixed>>}}}
+     * @param array<string, mixed> $body
      */
-    public static function createIndexedBody(array $values): array
+    public static function hasExactChecks(array $body): bool
     {
-        $filters = [];
-
-        foreach (self::toStrings($values) as $field => $value) {
-            $filters[] = self::createPhraseQuery($field, $value);
+        foreach (array_keys(self::getRuntimeMappings($body)) as $field) {
+            if (self::isRuntimeField($field)) {
+                return true;
+            }
         }
 
-        return ['query' => ['bool' => ['filter' => $filters]]];
+        return false;
+    }
+
+    /**
+     * Returns the search body with no exact checks: no runtime field of this
+     * class and no term query on such a field. All other parts stay, also the
+     * phrase query of each value. That body has no script. It compares the
+     * words of each value in their sequence: "15" also finds "15-b", and "abc"
+     * also finds "ABC".
+     *
+     * @param array<string, mixed> $body
+     *
+     * @return array<string, mixed>
+     */
+    public static function removeExactChecks(array $body): array
+    {
+        $runtimeMappings = array_filter(
+            self::getRuntimeMappings($body),
+            static fn (int|string $field): bool => !self::isRuntimeField($field),
+            \ARRAY_FILTER_USE_KEY
+        );
+
+        if ([] === $runtimeMappings) {
+            unset($body['runtime_mappings']);
+        } else {
+            $body['runtime_mappings'] = $runtimeMappings;
+        }
+
+        if (\is_array($body['query']['bool']['filter'] ?? null)) {
+            $body['query']['bool']['filter'] = array_values(array_filter(
+                $body['query']['bool']['filter'],
+                static fn (mixed $filter): bool => !self::isExactCheck($filter)
+            ));
+        }
+
+        return $body;
+    }
+
+    /**
+     * Tells if the error comes from a server that does not permit the exact checks.
+     */
+    public static function isRejectedByServer(\Throwable $exception): bool
+    {
+        foreach (self::REJECTION_REASONS as $reason) {
+            if (str_contains($exception->getMessage(), $reason)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     *
+     * @return array<int|string, mixed>
+     */
+    private static function getRuntimeMappings(array $body): array
+    {
+        $runtimeMappings = $body['runtime_mappings'] ?? [];
+
+        return \is_array($runtimeMappings) ? $runtimeMappings : [];
+    }
+
+    private static function isRuntimeField(int|string $field): bool
+    {
+        return str_starts_with((string) $field, self::RUNTIME_FIELD_PREFIX);
+    }
+
+    private static function isExactCheck(mixed $filter): bool
+    {
+        if (!\is_array($filter) || !\is_array($filter['term'] ?? null) || 1 !== \count($filter['term'])) {
+            return false;
+        }
+
+        return self::isRuntimeField(array_key_first($filter['term']));
     }
 
     /**

@@ -73,47 +73,6 @@ final class ElasticsearchActivityLogStorageTest extends TestCase
         self::assertSame([], $storage->findByIndexAndObjectId('some_activity_log', 15));
     }
 
-    public function testReadUsesTheIndexedCheckAloneWhenTheServerDoesNotPermitTheExactCheck(): void
-    {
-        $activityLog = new ActivityLog();
-        $bodies = [];
-
-        $elasticsearchService = $this->createMock(ElasticsearchServiceInterface::class);
-        $elasticsearchService->expects(self::exactly(2))->method('getCollection')
-            ->with('some_activity_log', ActivityLog::class, self::isType('array'), 5, 10)
-            ->willReturnCallback(static function (string $index, string $class, array $body) use (&$bodies, $activityLog): array {
-                $bodies[] = $body;
-
-                if (isset($body['runtime_mappings'])) {
-                    throw new \RuntimeException('400 Bad Request: {"error":{"root_cause":[{"type":"exception","reason":"queries cannot be executed against runtime fields while [search.allow_expensive_queries] is set to [false]."}]},"status":400}');
-                }
-
-                return [$activityLog];
-            });
-
-        $storage = new ElasticsearchActivityLogStorage($elasticsearchService, $this->createMock(ElasticsearchContextFactoryInterface::class));
-
-        self::assertSame([$activityLog], $storage->findByIndexAndObjectId('some_activity_log', '15-b', ['loggedAt' => 'desc'], 5, 10));
-        self::assertSame(
-            ['sort' => ['loggedAt' => 'desc']] + ElasticsearchExactMatchQuery::createIndexedBody(['objectId' => '15-b']),
-            $bodies[1]
-        );
-    }
-
-    public function testReadDoesNotHideOtherErrors(): void
-    {
-        $elasticsearchService = $this->createMock(ElasticsearchServiceInterface::class);
-        $elasticsearchService->expects(self::once())->method('getCollection')
-            ->willThrowException(new \RuntimeException('404 Not Found: no such index [some_activity_log]'));
-
-        $storage = new ElasticsearchActivityLogStorage($elasticsearchService, $this->createMock(ElasticsearchContextFactoryInterface::class));
-
-        $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('no such index');
-
-        $storage->findByIndexAndObjectId('some_activity_log', '15-b');
-    }
-
     /**
      * @param array<string, mixed> $body
      */

@@ -47,14 +47,13 @@ final class ElasticsearchCurrentDataTrackerStorage implements CurrentDataTracker
         $elasticContext = $this->elasticsearchContextFactory->create($className);
 
         // the complete object ID: "15" must not find the tracker of "15-b"
+        $body = ElasticsearchExactMatchQuery::createBody(['objectId' => $objectId]);
+
         // todo move class to config
-        return ElasticsearchExactMatchQuery::search(
-            ['objectId' => $objectId],
-            fn (array $body): ?CurrentDataTrackerInterface => $this->elasticsearchService->getItemByQuery(
-                $elasticContext->getCurrentDataTrackerIndex(),
-                CurrentDataTracker::class,
-                $body
-            )
+        return $this->elasticsearchService->getItemByQuery(
+            $elasticContext->getCurrentDataTrackerIndex(),
+            CurrentDataTracker::class,
+            $body
         );
     }
 }

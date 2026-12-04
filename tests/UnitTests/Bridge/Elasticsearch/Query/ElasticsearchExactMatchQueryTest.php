@@ -122,11 +122,43 @@ final class ElasticsearchExactMatchQueryTest extends TestCase
         self::assertStringNotContainsString('objectId', $scriptText);
     }
 
-    public function testTheIndexedBodyHasNoRuntimeFieldAndNoScript(): void
+    public function testABodyOfThisClassHasExactChecks(): void
     {
-        $body = ElasticsearchExactMatchQuery::createIndexedBody(['objectId' => 15, 'user.username' => 'ana']);
+        self::assertTrue(ElasticsearchExactMatchQuery::hasExactChecks(ElasticsearchExactMatchQuery::createBody(['objectId' => '15-b'])));
+        self::assertTrue(ElasticsearchExactMatchQuery::hasExactChecks(['sort' => []] + ElasticsearchExactMatchQuery::createBody(['objectId' => '15-b'])));
+    }
+
+    /**
+     * @dataProvider provideBodiesWithNoExactChecks
+     *
+     * @param array<string, mixed> $body
+     */
+    public function testOtherBodiesHaveNoExactChecks(array $body): void
+    {
+        self::assertFalse(ElasticsearchExactMatchQuery::hasExactChecks($body));
+        self::assertSame($body, ElasticsearchExactMatchQuery::removeExactChecks($body));
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>}>
+     */
+    public static function provideBodiesWithNoExactChecks(): iterable
+    {
+        yield 'empty body' => [[]];
+        yield 'sort only' => [['sort' => ['loggedAt' => 'desc']]];
+        yield 'term query on an indexed field' => [['query' => ['term' => ['id' => 'abc']]]];
+        yield 'runtime field of the application' => [[
+            'runtime_mappings' => ['day_of_week' => ['type' => 'keyword', 'script' => ['source' => 'emit("monday")']]],
+            'query' => ['bool' => ['filter' => [['term' => ['day_of_week' => 'monday']]]]],
+        ]];
+    }
+
+    public function testRemoveExactChecksKeepsThePhraseQueriesAndRemovesTheScript(): void
+    {
+        $body = ['sort' => ['loggedAt' => 'desc']] + ElasticsearchExactMatchQuery::createBody(['objectId' => 15, 'user.username' => 'ana']);
 
         self::assertSame([
+            'sort' => ['loggedAt' => 'desc'],
             'query' => [
                 'bool' => [
                     'filter' => [
@@ -135,45 +167,36 @@ final class ElasticsearchExactMatchQueryTest extends TestCase
                     ],
                 ],
             ],
-        ], $body);
+        ], ElasticsearchExactMatchQuery::removeExactChecks($body));
     }
 
-    public function testSearchUsesTheExactBody(): void
+    public function testRemoveExactChecksKeepsThePartsOfTheApplication(): void
     {
-        $bodies = [];
+        $body = ElasticsearchExactMatchQuery::createBody(['objectId' => '15-b']);
+        $body['runtime_mappings']['day_of_week'] = ['type' => 'keyword', 'script' => ['source' => 'emit("monday")']];
+        $body['query']['bool']['filter'][] = ['term' => ['day_of_week' => 'monday']];
+        $body['query']['bool']['filter'][] = ['range' => ['loggedAt' => ['gte' => '2026-07-03T00:00:00+00:00']]];
 
-        $result = ElasticsearchExactMatchQuery::search(['objectId' => '15-b'], static function (array $body) use (&$bodies): string {
-            $bodies[] = $body;
-
-            return 'result';
-        });
-
-        self::assertSame('result', $result);
-        self::assertSame([ElasticsearchExactMatchQuery::createBody(['objectId' => '15-b'])], $bodies);
+        self::assertSame([
+            'runtime_mappings' => ['day_of_week' => ['type' => 'keyword', 'script' => ['source' => 'emit("monday")']]],
+            'query' => [
+                'bool' => [
+                    'filter' => [
+                        ['multi_match' => ['query' => '15-b', 'fields' => ['objectId'], 'type' => 'phrase', 'lenient' => true]],
+                        ['term' => ['day_of_week' => 'monday']],
+                        ['range' => ['loggedAt' => ['gte' => '2026-07-03T00:00:00+00:00']]],
+                    ],
+                ],
+            ],
+        ], ElasticsearchExactMatchQuery::removeExactChecks($body));
     }
 
     /**
-     * @dataProvider provideErrorsOfAServerThatDoesNotPermitTheExactCheck
+     * @dataProvider provideErrorsOfAServerThatDoesNotPermitTheExactChecks
      */
-    public function testSearchUsesTheIndexedBodyWhenTheServerDoesNotPermitTheExactCheck(string $error): void
+    public function testAnErrorOfAServerThatDoesNotPermitTheExactChecksIsRecognized(string $error): void
     {
-        $bodies = [];
-
-        $result = ElasticsearchExactMatchQuery::search(['objectId' => '15-b'], static function (array $body) use (&$bodies, $error): string {
-            $bodies[] = $body;
-
-            if (isset($body['runtime_mappings'])) {
-                throw new \RuntimeException($error);
-            }
-
-            return 'result';
-        });
-
-        self::assertSame('result', $result);
-        self::assertSame([
-            ElasticsearchExactMatchQuery::createBody(['objectId' => '15-b']),
-            ElasticsearchExactMatchQuery::createIndexedBody(['objectId' => '15-b']),
-        ], $bodies);
+        self::assertTrue(ElasticsearchExactMatchQuery::isRejectedByServer(new \RuntimeException($error)));
     }
 
     /**
@@ -181,39 +204,17 @@ final class ElasticsearchExactMatchQueryTest extends TestCase
      *
      * @return iterable<string, array{string}>
      */
-    public static function provideErrorsOfAServerThatDoesNotPermitTheExactCheck(): iterable
+    public static function provideErrorsOfAServerThatDoesNotPermitTheExactChecks(): iterable
     {
         yield 'search.allow_expensive_queries: false' => ['400 Bad Request: {"error":{"root_cause":[{"type":"exception","reason":"queries cannot be executed against runtime fields while [search.allow_expensive_queries] is set to [false]."}],"type":"search_phase_execution_exception","reason":"all shards failed"},"status":400}'];
         yield 'script.allowed_types: none' => ['400 Bad Request: {"error":{"root_cause":[{"type":"illegal_argument_exception","reason":"cannot execute [inline] scripts"}],"type":"search_phase_execution_exception","reason":"all shards failed"},"status":400}'];
         yield 'script.allowed_contexts: score' => ['400 Bad Request: {"error":{"root_cause":[{"type":"illegal_argument_exception","reason":"cannot execute scripts using [keyword_field] context"}],"type":"search_phase_execution_exception","reason":"all shards failed"},"status":400}'];
     }
 
-    public function testSearchDoesNotHideOtherErrors(): void
+    public function testOtherErrorsAreNotRecognizedAsARejectedExactCheck(): void
     {
-        $calls = 0;
-
-        try {
-            ElasticsearchExactMatchQuery::search(['objectId' => '15-b'], static function () use (&$calls): never {
-                ++$calls;
-
-                throw new \RuntimeException('404 Not Found: {"error":{"root_cause":[{"type":"index_not_found_exception","reason":"no such index [product_activity_log]"}]},"status":404}');
-            });
-            self::fail('The error of the search must go to the caller.');
-        } catch (\RuntimeException $exception) {
-            self::assertStringContainsString('index_not_found_exception', $exception->getMessage());
-        }
-
-        self::assertSame(1, $calls);
-    }
-
-    public function testAnErrorOfTheIndexedBodyGoesToTheCaller(): void
-    {
-        $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('second error');
-
-        ElasticsearchExactMatchQuery::search(['objectId' => '15-b'], static function (array $body): never {
-            throw new \RuntimeException(isset($body['runtime_mappings']) ? 'cannot execute [inline] scripts' : 'second error');
-        });
+        self::assertFalse(ElasticsearchExactMatchQuery::isRejectedByServer(new \RuntimeException('404 Not Found: {"error":{"root_cause":[{"type":"index_not_found_exception","reason":"no such index [product_activity_log]"}]},"status":404}')));
+        self::assertFalse(ElasticsearchExactMatchQuery::isRejectedByServer(new \RuntimeException('400 Bad Request: {"error":{"root_cause":[{"type":"parsing_exception","reason":"[multi_match] malformed query"}]},"status":400}')));
     }
 
     public function testNoValuesAreRejected(): void
@@ -221,13 +222,6 @@ final class ElasticsearchExactMatchQueryTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
 
         ElasticsearchExactMatchQuery::createBody([]);
-    }
-
-    public function testNoValuesAreRejectedForTheIndexedBody(): void
-    {
-        $this->expectException(\InvalidArgumentException::class);
-
-        ElasticsearchExactMatchQuery::createIndexedBody([]);
     }
 
     public function testAValueWithoutAStringFormIsRejected(): void
