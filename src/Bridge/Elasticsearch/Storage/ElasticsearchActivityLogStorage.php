@@ -4,6 +4,7 @@ namespace Locastic\Loggastic\Bridge\Elasticsearch\Storage;
 
 use Locastic\Loggastic\Bridge\Elasticsearch\Context\ElasticsearchContextFactoryInterface;
 use Locastic\Loggastic\Bridge\Elasticsearch\ElasticsearchServiceInterface;
+use Locastic\Loggastic\Bridge\Elasticsearch\Query\ElasticsearchExactMatchQuery;
 use Locastic\Loggastic\Model\Input\ActivityLogInputInterface;
 use Locastic\Loggastic\Model\Output\ActivityLog;
 use Locastic\Loggastic\Model\Output\ActivityLogInterface;
@@ -63,26 +64,24 @@ final class ElasticsearchActivityLogStorage implements ActivityLogStorageInterfa
      * Elasticsearch-specific: reads activity logs directly from an index, bypassing
      * the class name to index resolution.
      *
+     * The read finds only the logs with the complete object ID: "15" does not find "15-b".
+     *
      * @param array<string, string> $sort
      *
      * @return array<int, ActivityLogInterface>
      */
     public function findByIndexAndObjectId(string $index, mixed $objectId, array $sort = [], int $limit = 20, int $offset = 0): array
     {
-        $body = [
-            'sort' => $sort,
-            'query' => [
-                'term' => ['objectId' => $objectId],
-            ],
-        ];
-
         // todo move class to config
-        return $this->elasticsearchService->getCollection(
-            $index,
-            ActivityLog::class,
-            $body,
-            $limit,
-            $offset
+        return ElasticsearchExactMatchQuery::search(
+            ['objectId' => $objectId],
+            fn (array $body): array => $this->elasticsearchService->getCollection(
+                $index,
+                ActivityLog::class,
+                ['sort' => $sort] + $body,
+                $limit,
+                $offset
+            )
         );
     }
 }
