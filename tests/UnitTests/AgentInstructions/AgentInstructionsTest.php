@@ -115,6 +115,8 @@ final class AgentInstructionsTest extends TestCase
         yield 'the storage command' => ['locastic:activity-logs:create-loggable-indexes'];
         yield 'the populate command' => ['locastic:activity-logs:populate-current-data-trackers'];
         yield 'the provider service' => ['ActivityLogProviderInterface'];
+        yield 'the provider service with filters' => ['FilterableActivityLogProviderInterface'];
+        yield 'the filter object' => ['ActivityLogFilter'];
         yield 'the previous values' => ['previousValues'];
         yield 'the current values' => ['currentValues'];
         yield 'the user group' => ['activity_log serialization group'];

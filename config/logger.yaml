@@ -41,5 +41,8 @@ services:
     Locastic\Loggastic\DataProvider\ActivityLogProviderInterface:
         alias: 'Locastic\Loggastic\DataProvider\ActivityLogProvider'
 
+    Locastic\Loggastic\DataProvider\FilterableActivityLogProviderInterface:
+        alias: 'Locastic\Loggastic\DataProvider\ActivityLogProvider'
+
     Locastic\Loggastic\DataProvider\ActivityLogProvider:
         autowire: true

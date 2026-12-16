@@ -119,7 +119,30 @@ $logs = $activityLogProvider->getActivityLogsByClass(Product::class, ['loggedAt'
 
 - The last two arguments are the limit (default 20) and the offset (default 0).
 - Always give a sort. Without a sort, the order is not defined.
-- The provider has no count method and no filter by user, action or date.
+
+For a filter by object, action, user or date, or for the number of logs, inject `Locastic\Loggastic\DataProvider\FilterableActivityLogProviderInterface` and give it a `Locastic\Loggastic\Filter\ActivityLogFilter`. This service also has the two methods above. It needs Loggastic 2.4 or later.
+
+```php
+use Locastic\Loggastic\Enum\ActivityLogAction;
+use Locastic\Loggastic\Filter\ActivityLogFilter;
+
+// The edits that the user "admin" made on 1 December 2026.
+$filter = new ActivityLogFilter(
+    action: ActivityLogAction::EDITED,
+    user: ['username' => 'admin'],
+    loggedFrom: new \DateTimeImmutable('2026-12-01'),
+    loggedBefore: new \DateTimeImmutable('2026-12-02'),
+);
+
+$logs = $activityLogProvider->getActivityLogsByFilter(Product::class, $filter, ['loggedAt' => 'desc'], 20, 0);
+$total = $activityLogProvider->countActivityLogsByFilter(Product::class, $filter);
+```
+
+- All arguments of `ActivityLogFilter` are optional: `objectId`, `action`, `user`, `loggedFrom` (this time or later) and `loggedBefore` (earlier than this time). A log must match all given conditions.
+- The `user` condition names a field of the saved user data and its value, for example `['username' => 'admin']` or `['id' => 5]`. It can only use fields that have the `activity_log` serialization group.
+- Each condition compares the complete value. The filter has no condition for the changed fields in `dataChanges`.
+- The filter reads one class for each call.
+- `countActivityLogsByFilter()` returns the number of all matching logs. Use it for pagination.
 
 Each item is a `Locastic\Loggastic\Model\Output\ActivityLog`:
 

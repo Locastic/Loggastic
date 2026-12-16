@@ -351,6 +351,49 @@ Edited BlogPost with 1 ID at 02.01.2023 08:30:00 by admin
 Deleted BlogPost with 1 ID at 01.01.2023 12:00:00 by admin
 ```
 
+#### Filter and count activity logs
+
+`Locastic\Loggastic\DataProvider\FilterableActivityLogProviderInterface` reads and counts the activity logs of one class by filter. It works with the `doctrine`, `elasticsearch` and `in_memory` storages. The service also has the two methods of `ActivityLogProviderInterface`.
+
+```php
+use App\Entity\BlogPost;
+use Locastic\Loggastic\DataProvider\FilterableActivityLogProviderInterface;
+use Locastic\Loggastic\Enum\ActivityLogAction;
+use Locastic\Loggastic\Filter\ActivityLogFilter;
+
+/** @var FilterableActivityLogProviderInterface $activityLogProvider */
+
+// All edits that the user "admin" made in the first week of December
+$filter = new ActivityLogFilter(
+    action: ActivityLogAction::EDITED,
+    user: ['username' => 'admin'],
+    loggedFrom: new \DateTimeImmutable('2026-12-01'),
+    loggedBefore: new \DateTimeImmutable('2026-12-08'),
+);
+
+$activityLogs = $activityLogProvider->getActivityLogsByFilter(BlogPost::class, $filter, ['loggedAt' => 'desc'], 20, 0);
+$total = $activityLogProvider->countActivityLogsByFilter(BlogPost::class, $filter);
+```
+
+All arguments of `ActivityLogFilter` are optional. A log must match all the conditions that you give:
+
+| Argument | Finds |
+|---|---|
+| `objectId` | The logs of one object |
+| `action` | The logs with one action: `Created`, `Edited`, `Deleted` or a custom action name |
+| `user` | The logs of one user. Give a field of the saved user data and its value, for example `['username' => 'admin']` or `['id' => 5]`. See [Saving the logged-in user](#saving-the-logged-in-user) |
+| `loggedFrom` | The logs from this time or later |
+| `loggedBefore` | The logs earlier than this time |
+
+`countActivityLogsByFilter()` returns the number of all logs that match the filter, so you can show the number of pages. An empty filter, `new ActivityLogFilter()`, counts all logs of the class.
+
+Good to know:
+- A condition compares the complete value. The action `Created` does not find `Created by import`, and the object ID `15` does not find `15-b`.
+- The `user` condition reads the fields that Loggastic saved with each log. A log without a logged-in user never matches it. A field name can have letters, digits, `_` and `-`.
+- The saved timestamps have a precision of one second.
+- With the `doctrine` storage, the `user` condition works on SQLite, MySQL, MariaDB and PostgreSQL. On another database platform it throws `Locastic\Loggastic\Exception\FilterNotSupportedException`. The object ID and the action use the collation of the table. The default collation of MySQL and MariaDB ignores letter case, so the action `created` also finds `Created` there.
+- With the `elasticsearch` storage, the filters work on your existing indexes and logs. The query uses runtime fields with a Painless script, which Elasticsearch permits by default.
+
 #### Expose activity logs as an API Platform endpoint (any storage)
 Loggastic has no dependency on API Platform. The examples in this section and in the next section are tested with API Platform 4.1, 4.2, 4.3, 4.4 and 5.0.
 
@@ -422,8 +465,8 @@ final class BlogPostActivityLogProvider implements ProviderInterface
 ```
 
 Limits of this approach:
-- The `page` query parameter works. But `totalItems` in the response is the number of logs on the returned page, not the number of all logs, because the storage has no count method.
-- There are no filters, for example by user, action or date. The storage reads activity logs by class, or by class and object ID. For the logs of all blog posts, call `getActivityLogsByClass()` in the provider.
+- The `page` query parameter works. But `totalItems` in the response is the number of logs on the returned page, not the number of all logs, because this provider returns a plain array. `countActivityLogsByFilter()` returns the number of all logs, see [Filter and count activity logs](#filter-and-count-activity-logs).
+- The endpoint has no filters, for example by user, action or date. To add them, call `getActivityLogsByFilter()` in the provider. For the logs of all blog posts, call `getActivityLogsByClass()`.
 - There is no endpoint for one activity log, because the storage has no method that reads one log by its ID. API Platform gives each log in the response a generated `@id` (`/.well-known/genid/...`).
 
 Activity logs contain user data and the changed values. Protect the endpoint with the [`security` option](https://api-platform.com/docs/core/security/) of API Platform.
@@ -540,6 +583,8 @@ services:
 ```
 
 The loggers, message handlers, data providers and console commands will use your implementations without any further changes.
+
+To read logs by filter from your storage (see [Filter and count activity logs](#filter-and-count-activity-logs)), implement `Locastic\Loggastic\Storage\FilterableActivityLogStorageInterface` in your activity log storage. It extends `ActivityLogStorageInterface` with the `findByFilter()` and `countByFilter()` methods. Without it, the filter methods of the provider throw `Locastic\Loggastic\Exception\FilterNotSupportedException`.
 
 ## Console commands
 

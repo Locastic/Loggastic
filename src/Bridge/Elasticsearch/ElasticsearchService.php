@@ -9,7 +9,7 @@ use Symfony\Component\Serializer\Normalizer\AbstractNormalizer;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 
-final class ElasticsearchService implements ElasticsearchServiceInterface
+final class ElasticsearchService implements ElasticsearchServiceInterface, ElasticsearchCountServiceInterface
 {
     use NormalizationContextTrait;
 
@@ -126,6 +126,19 @@ final class ElasticsearchService implements ElasticsearchServiceInterface
         }
 
         return $results;
+    }
+
+    public function countCollection(string $index, array $body = []): int
+    {
+        // A search without hits gives the exact total and accepts the same body as getCollection().
+        $documents = $this->elasticsearchClient->getClient()->search([
+            'index' => $index,
+            'size' => 0,
+            'track_total_hits' => true,
+            'body' => $body,
+        ]);
+
+        return (int) $documents['hits']['total']['value'];
     }
 
     /**

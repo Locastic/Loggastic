@@ -4,7 +4,9 @@ namespace Locastic\Loggastic\Tests\FunctionalTests;
 
 use Doctrine\Common\Collections\ArrayCollection;
 use Locastic\Loggastic\DataProvider\ActivityLogProviderInterface;
+use Locastic\Loggastic\DataProvider\FilterableActivityLogProviderInterface;
 use Locastic\Loggastic\Enum\ActivityLogAction;
+use Locastic\Loggastic\Filter\ActivityLogFilter;
 use Locastic\Loggastic\Logger\ActivityLoggerInterface;
 use Locastic\Loggastic\Storage\ActivityLogStorageInterface;
 use Locastic\Loggastic\Storage\InMemory\InMemoryActivityLogStorage;
@@ -83,6 +85,38 @@ class InMemoryStorageActivityLogTest extends KernelTestCase
 
         self::assertCount(3, $activityLogs);
         self::assertEquals(ActivityLogAction::DELETED, $activityLogs[2]->getAction());
+    }
+
+    public function testLoggedChangesAreReadAndCountedByFilter(): void
+    {
+        $blogPost = $this->createDummyBlogPost();
+        $this->activityLogger->logCreatedItem($blogPost);
+
+        $blogPost->setTitle('Activity logs by filter');
+        $this->activityLogger->logUpdatedItem($blogPost);
+
+        $otherBlogPost = $this->createDummyBlogPost();
+        $otherBlogPost->setId(16);
+        $this->activityLogger->logCreatedItem($otherBlogPost);
+
+        $provider = self::getContainer()->get(FilterableActivityLogProviderInterface::class);
+
+        $created = new ActivityLogFilter(action: ActivityLogAction::CREATED);
+        self::assertSame(2, $provider->countActivityLogsByFilter(DummyBlogPost::class, $created));
+        self::assertSame(
+            ['16', '15'],
+            array_map(
+                static fn ($log) => $log->getObjectId(),
+                $provider->getActivityLogsByFilter(DummyBlogPost::class, $created, ['objectId' => 'desc'])
+            )
+        );
+
+        $editsOfOnePost = new ActivityLogFilter(objectId: 15, action: ActivityLogAction::EDITED);
+        self::assertSame(1, $provider->countActivityLogsByFilter(DummyBlogPost::class, $editsOfOnePost));
+
+        $notYetLogged = new ActivityLogFilter(loggedFrom: new \DateTimeImmutable('+1 hour'));
+        self::assertSame(0, $provider->countActivityLogsByFilter(DummyBlogPost::class, $notYetLogged));
+        self::assertSame([], $provider->getActivityLogsByFilter(DummyBlogPost::class, $notYetLogged));
     }
 
     private function createDummyBlogPost(): DummyBlogPost

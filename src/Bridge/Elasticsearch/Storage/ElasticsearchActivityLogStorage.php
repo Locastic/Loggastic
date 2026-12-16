@@ -3,14 +3,17 @@
 namespace Locastic\Loggastic\Bridge\Elasticsearch\Storage;
 
 use Locastic\Loggastic\Bridge\Elasticsearch\Context\ElasticsearchContextFactoryInterface;
+use Locastic\Loggastic\Bridge\Elasticsearch\ElasticsearchCountServiceInterface;
 use Locastic\Loggastic\Bridge\Elasticsearch\ElasticsearchServiceInterface;
 use Locastic\Loggastic\Bridge\Elasticsearch\Query\ElasticsearchExactMatchQuery;
+use Locastic\Loggastic\Exception\FilterNotSupportedException;
+use Locastic\Loggastic\Filter\ActivityLogFilter;
 use Locastic\Loggastic\Model\Input\ActivityLogInputInterface;
 use Locastic\Loggastic\Model\Output\ActivityLog;
 use Locastic\Loggastic\Model\Output\ActivityLogInterface;
-use Locastic\Loggastic\Storage\ActivityLogStorageInterface;
+use Locastic\Loggastic\Storage\FilterableActivityLogStorageInterface;
 
-final class ElasticsearchActivityLogStorage implements ActivityLogStorageInterface
+final class ElasticsearchActivityLogStorage implements FilterableActivityLogStorageInterface
 {
     public function __construct(
         private readonly ElasticsearchServiceInterface $elasticsearchService,
@@ -81,6 +84,41 @@ final class ElasticsearchActivityLogStorage implements ActivityLogStorageInterfa
             $body,
             $limit,
             $offset
+        );
+    }
+
+    /**
+     * @param array<string, string> $sort
+     *
+     * @return array<int, ActivityLogInterface>
+     */
+    public function findByFilter(string $className, ActivityLogFilter $filter, array $sort = [], int $limit = 20, int $offset = 0): array
+    {
+        $elasticContext = $this->elasticsearchContextFactory->create($className);
+
+        $body = ElasticsearchActivityLogFilterQueryBuilder::build($filter);
+        $body['sort'] = $sort;
+
+        return $this->elasticsearchService->getCollection(
+            $elasticContext->getActivityLogIndex(),
+            ActivityLog::class,
+            $body,
+            $limit,
+            $offset
+        );
+    }
+
+    public function countByFilter(string $className, ActivityLogFilter $filter): int
+    {
+        if (!$this->elasticsearchService instanceof ElasticsearchCountServiceInterface) {
+            throw new FilterNotSupportedException(sprintf('The Elasticsearch service "%s" cannot count activity logs. Implement "%s" in the service.', get_debug_type($this->elasticsearchService), ElasticsearchCountServiceInterface::class));
+        }
+
+        $elasticContext = $this->elasticsearchContextFactory->create($className);
+
+        return $this->elasticsearchService->countCollection(
+            $elasticContext->getActivityLogIndex(),
+            ElasticsearchActivityLogFilterQueryBuilder::build($filter)
         );
     }
 }

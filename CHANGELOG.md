@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Filters for reading activity logs: `Locastic\Loggastic\DataProvider\FilterableActivityLogProviderInterface` with `getActivityLogsByFilter()` and `countActivityLogsByFilter()`. The new `Locastic\Loggastic\Filter\ActivityLogFilter` holds the conditions: object ID, action, fields of the saved user data, and a date range (`loggedFrom`, `loggedBefore`). The filters work with the `doctrine`, `elasticsearch` and `in_memory` storages, also for logs that are already saved. The service of `ActivityLogProviderInterface` implements the new interface, and `ActivityLogProviderInterface` does not change
+- `countActivityLogsByFilter()` returns the number of all activity logs of a class that match a filter, for example for pagination
+- `Locastic\Loggastic\Storage\FilterableActivityLogStorageInterface` (`findByFilter()`, `countByFilter()`), implemented by the three built-in storages. It extends `ActivityLogStorageInterface`, which does not change. A custom storage that does not implement it keeps working, and the filter methods of the provider then throw the new `Locastic\Loggastic\Exception\FilterNotSupportedException`
+- `Locastic\Loggastic\Exception\InvalidActivityLogFilterException` for a `user` condition with an invalid field name or value
+- `Locastic\Loggastic\Bridge\Elasticsearch\ElasticsearchCountServiceInterface` with `countCollection()`, implemented by `ElasticsearchService`
+- README: section "Filter and count activity logs"
+- Skill and instructions for coding agents, `context7.json`: the filter methods
+
+### Changed
+- README: the limits of the API Platform state provider example name the new filter and count methods
+
 ### Fixed
 - Elasticsearch storage: reads by object ID compared words and not the complete ID, because the default index mapping saves `objectId` as analyzed text. `ActivityLogProviderInterface::getActivityLogsByClassAndId()` for the ID `15` also returned the logs of the ID `15-b`, and it returned nothing for an ID such as `15-b` or a UUID. The read of the current data tracker had the same defect, so the bundle did not log an update of an object that has such an ID, or an ID that is one word of a different ID. The reads now find only the complete object ID, with the letter case as saved. They work on existing indexes, and a reindex is not necessary. The `doctrine` and `in_memory` storages did not have this defect
 - Upgrade note for the fix above: the updates that were not logged did not update the current data tracker. Thus, after the upgrade, the first `Edited` log of such an object shows all changes since its last saved tracker. To start from the current data instead, run `bin/console locastic:activity-logs:populate-current-data-trackers` for the class after the upgrade
