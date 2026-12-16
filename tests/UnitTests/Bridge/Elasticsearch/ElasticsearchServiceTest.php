@@ -80,6 +80,22 @@ final class ElasticsearchServiceTest extends TestCase
     }
 
     /**
+     * @dataProvider provideErrorsOfAServerThatDoesNotPermitTheExactChecks
+     */
+    public function testCountCollectionRunsAgainWithNoExactChecksWhenTheServerDoesNotPermitThem(string $error): void
+    {
+        $body = ElasticsearchExactMatchQuery::createBody(['objectId' => '15-b']);
+
+        $service = $this->createService([
+            new Response(400, $this->headers(), $error),
+            new Response(200, $this->headers(), '{"hits":{"total":{"value":12345,"relation":"eq"},"hits":[]}}'),
+        ]);
+
+        self::assertSame(12345, $service->countCollection('product_activity_log', $body));
+        self::assertSame([$body, ElasticsearchExactMatchQuery::removeExactChecks($body)], $this->receivedBodies);
+    }
+
+    /**
      * The error texts of Elasticsearch 8.17 and 9.0.
      *
      * @return iterable<string, array{string}>

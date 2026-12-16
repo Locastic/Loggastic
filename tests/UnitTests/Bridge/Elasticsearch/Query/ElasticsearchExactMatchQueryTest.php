@@ -79,6 +79,36 @@ final class ElasticsearchExactMatchQueryTest extends TestCase
         }
     }
 
+    /**
+     * @dataProvider provideValuesWithNoWords
+     */
+    public function testAValueWithNoWordsCanGetTheExactCheckAlone(string $value): void
+    {
+        $body = ElasticsearchExactMatchQuery::createBody(['objectId' => $value], findValuesWithNoWords: true);
+
+        self::assertSame([['term' => ['loggastic_exact_0' => $value]]], $body['query']['bool']['filter']);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function provideValuesWithNoWords(): iterable
+    {
+        yield 'empty string' => [''];
+        yield 'hyphens' => ['---'];
+        yield 'number sign that is not a digit' => ['²'];
+    }
+
+    public function testAValueWithWordsKeepsTheIndexedCheckWhenValuesWithNoWordsAreFound(): void
+    {
+        foreach (['15-b', 'š', '五', '٣'] as $value) {
+            self::assertSame(
+                ElasticsearchExactMatchQuery::createBody(['objectId' => $value]),
+                ElasticsearchExactMatchQuery::createBody(['objectId' => $value], findValuesWithNoWords: true)
+            );
+        }
+    }
+
     public function testAFieldInsideAnObjectGetsAPathForEachLevel(): void
     {
         $body = ElasticsearchExactMatchQuery::createBody(['user.username' => 'ana']);
@@ -164,6 +194,26 @@ final class ElasticsearchExactMatchQueryTest extends TestCase
                     'filter' => [
                         ['multi_match' => ['query' => '15', 'fields' => ['objectId'], 'type' => 'phrase', 'lenient' => true]],
                         ['multi_match' => ['query' => 'ana', 'fields' => ['user.username'], 'type' => 'phrase', 'lenient' => true]],
+                    ],
+                ],
+            ],
+        ], ElasticsearchExactMatchQuery::removeExactChecks($body));
+    }
+
+    /**
+     * Without its exact check, such a value would have no check at all, and
+     * the search would return all documents.
+     */
+    public function testRemoveExactChecksLeavesAPhraseQueryForAValueWithNoWords(): void
+    {
+        $body = ElasticsearchExactMatchQuery::createBody(['action' => 'Edited', 'user.username' => '---'], findValuesWithNoWords: true);
+
+        self::assertSame([
+            'query' => [
+                'bool' => [
+                    'filter' => [
+                        ['multi_match' => ['query' => 'Edited', 'fields' => ['action'], 'type' => 'phrase', 'lenient' => true]],
+                        ['multi_match' => ['query' => '---', 'fields' => ['user.username'], 'type' => 'phrase', 'lenient' => true]],
                     ],
                 ],
             ],

@@ -131,7 +131,7 @@ final class ElasticsearchService implements ElasticsearchServiceInterface, Elast
     public function countCollection(string $index, array $body = []): int
     {
         // A search without hits gives the exact total and accepts the same body as getCollection().
-        $documents = $this->elasticsearchClient->getClient()->search([
+        $documents = $this->search([
             'index' => $index,
             'size' => 0,
             'track_total_hits' => true,

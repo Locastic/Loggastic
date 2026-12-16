@@ -18,7 +18,8 @@ namespace Locastic\Loggastic\Bridge\Elasticsearch\Query;
  * The exact check runs only on the documents that the phrase query finds. A
  * value with no letter and no digit (for example "---" or an empty string) has
  * no words, so it finds nothing. This is intended: the exact check alone would
- * read all documents of the index.
+ * read all documents of the index. A caller that must find such a value accepts
+ * that cost with $findValuesWithNoWords.
  *
  * A server can reject queries on runtime fields or their script, for example
  * with "search.allow_expensive_queries: false". ElasticsearchService then runs
@@ -51,11 +52,12 @@ final class ElasticsearchExactMatchQuery
     private const SOURCE_VALUE_SCRIPT = 'def v = params._source; for (def k : params.path) { if (v instanceof Map) { v = v[k]; } else { v = null; break; } } if (v instanceof String || v instanceof Integer || v instanceof Long) { emit(v.toString()); }';
 
     /**
-     * @param array<string, mixed> $values the complete values by field path, for example ['objectId' => '15-b'] or ['user.username' => 'ana']
+     * @param array<string, mixed> $values                the complete values by field path, for example ['objectId' => '15-b'] or ['user.username' => 'ana']
+     * @param bool                 $findValuesWithNoWords true: a value with no letter and no digit gets the exact check alone, which reads all documents that the other conditions find
      *
      * @return array{runtime_mappings: array<string, array<string, mixed>>, query: array{bool: array{filter: array<int, array<string, mixed>>}}}
      */
-    public static function createBody(array $values): array
+    public static function createBody(array $values, bool $findValuesWithNoWords = false): array
     {
         $runtimeMappings = [];
         $filters = [];
@@ -71,7 +73,10 @@ final class ElasticsearchExactMatchQuery
                 ],
             ];
 
-            $filters[] = self::createPhraseQuery($field, $value);
+            if (!$findValuesWithNoWords || self::hasWords($value)) {
+                $filters[] = self::createPhraseQuery($field, $value);
+            }
+
             $filters[] = ['term' => [$runtimeField => $value]];
         }
 
@@ -104,14 +109,18 @@ final class ElasticsearchExactMatchQuery
      * words of each value in their sequence: "15" also finds "15-b", and "abc"
      * also finds "ABC".
      *
+     * A value that has only the exact check gets its phrase query here. Without
+     * a check, the search would find the documents with all values.
+     *
      * @param array<string, mixed> $body
      *
      * @return array<string, mixed>
      */
     public static function removeExactChecks(array $body): array
     {
+        $allRuntimeMappings = self::getRuntimeMappings($body);
         $runtimeMappings = array_filter(
-            self::getRuntimeMappings($body),
+            $allRuntimeMappings,
             static fn (int|string $field): bool => !self::isRuntimeField($field),
             \ARRAY_FILTER_USE_KEY
         );
@@ -123,10 +132,22 @@ final class ElasticsearchExactMatchQuery
         }
 
         if (\is_array($body['query']['bool']['filter'] ?? null)) {
-            $body['query']['bool']['filter'] = array_values(array_filter(
-                $body['query']['bool']['filter'],
-                static fn (mixed $filter): bool => !self::isExactCheck($filter)
-            ));
+            $filters = [];
+            foreach ($body['query']['bool']['filter'] as $filter) {
+                if (self::isExactCheck($filter)) {
+                    $runtimeField = array_key_first($filter['term']);
+                    $path = $allRuntimeMappings[$runtimeField]['script']['params']['path'];
+                    $filter = self::createPhraseQuery(implode('.', $path), $filter['term'][$runtimeField]);
+
+                    if (\in_array($filter, $filters, true)) {
+                        continue;
+                    }
+                }
+
+                $filters[] = $filter;
+            }
+
+            $body['query']['bool']['filter'] = $filters;
         }
 
         return $body;
@@ -170,6 +191,15 @@ final class ElasticsearchExactMatchQuery
         }
 
         return self::isRuntimeField(array_key_first($filter['term']));
+    }
+
+    /**
+     * Tells if the text analysis of Elasticsearch finds a word in the value.
+     * Other number signs, for example "²" and "½", are not words.
+     */
+    private static function hasWords(string $value): bool
+    {
+        return 1 === preg_match('/[\p{L}\p{Nd}\p{Nl}]/u', $value);
     }
 
     /**

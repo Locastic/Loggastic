@@ -392,7 +392,7 @@ Good to know:
 - The `user` condition reads the fields that Loggastic saved with each log. A log without a logged-in user never matches it. A field name can have letters, digits, `_` and `-`.
 - The saved timestamps have a precision of one second.
 - With the `doctrine` storage, the `user` condition works on SQLite, MySQL, MariaDB and PostgreSQL. On another database platform it throws `Locastic\Loggastic\Exception\FilterNotSupportedException`. The object ID and the action use the collation of the table. The default collation of MySQL and MariaDB ignores letter case, so the action `created` also finds `Created` there.
-- With the `elasticsearch` storage, the filters work on your existing indexes and logs. The query uses runtime fields with a Painless script, which Elasticsearch permits by default.
+- With the `elasticsearch` storage, the filters work on your existing indexes and logs. The query uses runtime fields with a Painless script, which Elasticsearch permits by default. A server that does not permit them, for example with `search.allow_expensive_queries: false`, compares only the words of a value and ignores letter case. There, the object ID `15` also finds `15-b`, the user `ana` also finds `Ana Maria`, and a value with no letter and no digit finds nothing. The count has the same limits.
 
 #### Expose activity logs as an API Platform endpoint (any storage)
 Loggastic has no dependency on API Platform. The examples in this section and in the next section are tested with API Platform 4.1, 4.2, 4.3, 4.4 and 5.0.

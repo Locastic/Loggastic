@@ -143,6 +143,12 @@ trait FilterableActivityLogStorageTestTrait
 
         self::assertSame(['99'], $this->findObjectIds(new ActivityLogFilter(user: ['username' => '---'])));
         self::assertSame([], $this->findObjectIds(new ActivityLogFilter(user: ['username' => '--'])));
+
+        // a number sign that is not a digit
+        $this->save(self::LOGGED_CLASS, '100', 'Edited', new \DateTime('2026-07-07 11:00:00', new \DateTimeZone('UTC')), ['username' => '²']);
+
+        self::assertSame(['100'], $this->findObjectIds(new ActivityLogFilter(user: ['username' => '²'])));
+        self::assertSame(1, $this->storage->countByFilter(self::LOGGED_CLASS, new ActivityLogFilter(user: ['username' => '²'])));
     }
 
     public function testLoggedFromIncludesTheGivenInstant(): void
