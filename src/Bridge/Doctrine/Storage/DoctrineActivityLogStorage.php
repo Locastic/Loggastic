@@ -90,6 +90,9 @@ final class DoctrineActivityLogStorage implements FilterableActivityLogStorageIn
      * Text conditions use the collation of the database column. With a case-insensitive
      * collation, the default of MySQL and MariaDB, "created" also matches "Created".
      *
+     * Logs with the same values in the sort fields come in the direction of the first
+     * sort field: a newest-first list shows the log that was saved later first.
+     *
      * @param array<string, string> $sort
      *
      * @return array<int, ActivityLogInterface>
@@ -101,14 +104,19 @@ final class DoctrineActivityLogStorage implements FilterableActivityLogStorageIn
             ->setMaxResults($limit)
             ->setFirstResult($offset);
 
+        $idDirection = null;
         foreach ($sort as $field => $direction) {
             if (isset(self::SORTABLE_FIELDS[$field])) {
-                $queryBuilder->addOrderBy(self::SORTABLE_FIELDS[$field], 'desc' === strtolower((string) $direction) ? 'DESC' : 'ASC');
+                $fieldDirection = 'desc' === strtolower((string) $direction) ? 'DESC' : 'ASC';
+                $queryBuilder->addOrderBy(self::SORTABLE_FIELDS[$field], $fieldDirection);
+                $idDirection ??= $fieldDirection;
             }
         }
 
-        // deterministic order and tiebreak, insertion order matches ES behavior
-        $queryBuilder->addOrderBy('id', 'ASC');
+        // The ID makes the order deterministic. It has the direction of the first sort field, so
+        // the database can read the rows in the order of an index. With a different direction,
+        // MySQL and MariaDB sort all logs of the class for each read.
+        $queryBuilder->addOrderBy('id', $idDirection ?? 'ASC');
 
         return array_map($this->hydrate(...), $queryBuilder->executeQuery()->fetchAllAssociative());
     }

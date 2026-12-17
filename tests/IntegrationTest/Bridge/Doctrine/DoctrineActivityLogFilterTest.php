@@ -13,6 +13,7 @@ use Locastic\Loggastic\Bridge\Doctrine\Storage\DoctrineStorageInitializer;
 use Locastic\Loggastic\Exception\FilterNotSupportedException;
 use Locastic\Loggastic\Filter\ActivityLogFilter;
 use Locastic\Loggastic\Storage\FilterableActivityLogStorageInterface;
+use Locastic\Loggastic\Tests\Storage\ActivityLogStorageSortTestTrait;
 use Locastic\Loggastic\Tests\Storage\FilterableActivityLogStorageTestTrait;
 use PHPUnit\Framework\TestCase;
 
@@ -23,6 +24,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class DoctrineActivityLogFilterTest extends TestCase
 {
+    use ActivityLogStorageSortTestTrait;
     use FilterableActivityLogStorageTestTrait;
 
     protected function setUp(): void

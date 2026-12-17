@@ -124,31 +124,41 @@ final class InMemoryActivityLogStorage implements FilterableActivityLogStorageIn
     }
 
     /**
+     * The order is the order of the Doctrine storage: text fields compare as text ("10" comes
+     * before "9"), and logs with the same values in the sort fields come in the direction of the
+     * first sort field.
+     *
      * @param array<string, string> $sort
      */
     private static function comparator(array $sort): callable
     {
-        $extractors = [
-            'loggedAt' => static fn (ActivityLogInterface $log) => $log->getLoggedAt()->getTimestamp(),
-            'action' => static fn (ActivityLogInterface $log) => $log->getAction(),
-            'objectId' => static fn (ActivityLogInterface $log) => $log->getObjectId(),
+        $comparators = [
+            'loggedAt' => static fn (ActivityLogInterface $a, ActivityLogInterface $b): int => $a->getLoggedAt()->getTimestamp() <=> $b->getLoggedAt()->getTimestamp(),
+            'action' => static fn (ActivityLogInterface $a, ActivityLogInterface $b): int => strcmp((string) $a->getAction(), (string) $b->getAction()),
+            'objectId' => static fn (ActivityLogInterface $a, ActivityLogInterface $b): int => strcmp((string) $a->getObjectId(), (string) $b->getObjectId()),
         ];
 
-        return static function (ActivityLogInterface $a, ActivityLogInterface $b) use ($sort, $extractors): int {
+        return static function (ActivityLogInterface $a, ActivityLogInterface $b) use ($sort, $comparators): int {
+            $isFirstDescending = null;
+
             foreach ($sort as $field => $direction) {
-                if (!isset($extractors[$field])) {
+                if (!isset($comparators[$field])) {
                     continue;
                 }
 
-                $comparison = $extractors[$field]($a) <=> $extractors[$field]($b);
+                $isDescending = 'desc' === strtolower((string) $direction);
+                $isFirstDescending ??= $isDescending;
+                $comparison = $comparators[$field]($a, $b);
 
                 if (0 !== $comparison) {
-                    return 'desc' === strtolower((string) $direction) ? -$comparison : $comparison;
+                    return $isDescending ? -$comparison : $comparison;
                 }
             }
 
-            // deterministic order and tiebreak, insertion order matches ES behavior
-            return (int) $a->getId() <=> (int) $b->getId();
+            // the ID makes the order deterministic
+            $comparison = (int) $a->getId() <=> (int) $b->getId();
+
+            return true === $isFirstDescending ? -$comparison : $comparison;
         };
     }
 }
