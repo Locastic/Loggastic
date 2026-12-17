@@ -139,10 +139,15 @@ $total = $activityLogProvider->countActivityLogsByFilter(Product::class, $filter
 ```
 
 - All arguments of `ActivityLogFilter` are optional: `objectId`, `action`, `user`, `loggedFrom` (this time or later) and `loggedBefore` (earlier than this time). A log must match all given conditions.
-- The `user` condition names a field of the saved user data and its value, for example `['username' => 'admin']` or `['id' => 5]`. It can only use fields that have the `activity_log` serialization group.
+- The `user` condition names a field of the saved user data and its value, for example `['username' => 'admin']` or `['id' => 5]`. It can only use fields that have the `activity_log` serialization group. It compares text and whole numbers.
 - Each condition compares the complete value. The filter has no condition for the changed fields in `dataChanges`.
+- For a condition with no value, for example an empty field of a search form, give `null`. An empty string is a value.
+- Write the field names of the `user` condition in the code. Do not give it an array from the HTTP request.
 - The filter reads one class for each call.
+- Sort by `loggedAt`. The sort also accepts `action` and `objectId`, but not with the default index mapping of the `elasticsearch` storage. Other names are ignored.
 - `countActivityLogsByFilter()` returns the number of all matching logs. Use it for pagination.
+- With the `elasticsearch` storage, the conditions `objectId`, `action` and `user` throw `Locastic\Loggastic\Exception\FilterNotSupportedException` on a server that does not permit runtime fields with a script, for example with `search.allow_expensive_queries: false`. A read gives only the first 10,000 logs of a result: Elasticsearch returns an error if the offset plus the limit is more than 10,000.
+- The reads by filter go through each decorator of `ActivityLogProviderInterface`. A decorator must implement `FilterableActivityLogProviderInterface`, or the reads by filter throw `FilterNotSupportedException`.
 
 Each item is a `Locastic\Loggastic\Model\Output\ActivityLog`:
 

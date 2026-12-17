@@ -24,6 +24,27 @@ when@activity_log_context:
         Locastic\Loggastic\Tests\Fixtures\App\Context\TenantContextProvider:
             autoconfigure: true
 
+when@decorated_provider:
+    locastic_loggastic:
+        storage: in_memory
+
+    services:
+        Locastic\Loggastic\Tests\Fixtures\App\DataProvider\CountingActivityLogProvider:
+            decorates: 'Locastic\Loggastic\DataProvider\ActivityLogProviderInterface'
+            arguments: ['@.inner']
+            # no service of the test application uses the provider, and the container removes a private service with no user
+            public: true
+
+when@older_decorated_provider:
+    locastic_loggastic:
+        storage: in_memory
+
+    services:
+        Locastic\Loggastic\Tests\Fixtures\App\DataProvider\OlderInterfaceActivityLogProvider:
+            decorates: 'Locastic\Loggastic\DataProvider\ActivityLogProviderInterface'
+            arguments: ['@.inner']
+            public: true
+
 when@mcp_context:
     locastic_loggastic:
         storage: in_memory

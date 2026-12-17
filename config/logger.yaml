@@ -41,8 +41,13 @@ services:
     Locastic\Loggastic\DataProvider\ActivityLogProviderInterface:
         alias: 'Locastic\Loggastic\DataProvider\ActivityLogProvider'
 
+    # A service, not an alias of the provider class: it sends each read to the service of
+    # ActivityLogProviderInterface. A decorator of that service (for example one that hides the
+    # logs of other tenants) thus also gets the reads by filter. An alias of the interface would
+    # do the same, but it makes a decorator that implements only the older interface invalid.
     Locastic\Loggastic\DataProvider\FilterableActivityLogProviderInterface:
-        alias: 'Locastic\Loggastic\DataProvider\ActivityLogProvider'
+        class: 'Locastic\Loggastic\DataProvider\FilterableActivityLogProvider'
+        arguments: ['@Locastic\Loggastic\DataProvider\ActivityLogProviderInterface']
 
     Locastic\Loggastic\DataProvider\ActivityLogProvider:
         autowire: true

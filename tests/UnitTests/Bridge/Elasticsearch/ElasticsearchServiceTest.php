@@ -32,6 +32,9 @@ final class ElasticsearchServiceTest extends TestCase
     /** @var array<int, array<string, mixed>> the search bodies that the server received */
     private array $receivedBodies = [];
 
+    /** @var array<int, array<string, string>> the query parameters of the URLs that the server received */
+    private array $receivedParameters = [];
+
     public function testASearchWithExactChecksIsSentOneTimeWhenTheServerPermitsThem(): void
     {
         $body = ElasticsearchExactMatchQuery::createBody(['objectId' => '15-b']);
@@ -57,7 +60,7 @@ final class ElasticsearchServiceTest extends TestCase
         ], $tracker);
 
         self::assertSame($tracker, $service->getItemByQuery('product_current_data_tracker', CurrentDataTracker::class, $body));
-        self::assertSame([$body, ElasticsearchExactMatchQuery::removeExactChecks($body)], $this->receivedBodies);
+        self::assertSame([$body, ElasticsearchExactMatchQuery::removeOptionalExactChecks($body)], $this->receivedBodies);
         self::assertArrayNotHasKey('runtime_mappings', $this->receivedBodies[1]);
     }
 
@@ -75,7 +78,7 @@ final class ElasticsearchServiceTest extends TestCase
         ], $activityLog);
 
         self::assertSame([$activityLog], $service->getCollection('product_activity_log', ActivityLog::class, $body, 5, 10));
-        self::assertSame([$body, ElasticsearchExactMatchQuery::removeExactChecks($body)], $this->receivedBodies);
+        self::assertSame([$body, ElasticsearchExactMatchQuery::removeOptionalExactChecks($body)], $this->receivedBodies);
         self::assertSame(['loggedAt' => 'desc'], $this->receivedBodies[1]['sort']);
     }
 
@@ -92,7 +95,56 @@ final class ElasticsearchServiceTest extends TestCase
         ]);
 
         self::assertSame(12345, $service->countCollection('product_activity_log', $body));
-        self::assertSame([$body, ElasticsearchExactMatchQuery::removeExactChecks($body)], $this->receivedBodies);
+        self::assertSame([$body, ElasticsearchExactMatchQuery::removeOptionalExactChecks($body)], $this->receivedBodies);
+    }
+
+    /**
+     * Without "track_total_hits", Elasticsearch stops the count at 10,000.
+     */
+    public function testCountCollectionAsksForTheExactTotalAndForNoHits(): void
+    {
+        $service = $this->createService([
+            new Response(200, $this->headers(), '{"hits":{"total":{"value":12345,"relation":"eq"},"hits":[]}}'),
+        ]);
+
+        self::assertSame(12345, $service->countCollection('product_activity_log', ['query' => ['match_all' => new \stdClass()]]));
+        self::assertSame([['size' => '0', 'track_total_hits' => 'true']], $this->receivedParameters);
+        self::assertSame([['query' => ['match_all' => []]]], $this->receivedBodies);
+    }
+
+    public function testGetCollectionSendsTheLimitAndTheOffset(): void
+    {
+        $service = $this->createService([new Response(200, $this->headers(), self::FOUND_ONE)], new ActivityLog());
+
+        $service->getCollection('product_activity_log', ActivityLog::class, ['sort' => ['loggedAt' => 'desc']], 5, 10);
+
+        self::assertSame([['from' => '10', 'size' => '5']], $this->receivedParameters);
+    }
+
+    /**
+     * A caller that must not return more documents than asked uses required
+     * exact checks. Its search is not run again with no exact checks.
+     *
+     * @dataProvider provideErrorsOfAServerThatDoesNotPermitTheExactChecks
+     */
+    public function testASearchWithRequiredExactChecksIsNotSentAgain(string $error): void
+    {
+        $body = ElasticsearchExactMatchQuery::createBody(['user.username' => 'ana'], exactCheckRequired: true);
+
+        foreach (['getCollection', 'countCollection'] as $method) {
+            $service = $this->createService([new Response(400, $this->headers(), $error)]);
+
+            try {
+                'getCollection' === $method
+                    ? $service->getCollection('product_activity_log', ActivityLog::class, $body)
+                    : $service->countCollection('product_activity_log', $body);
+                self::fail('The error of the server must go to the caller.');
+            } catch (ClientResponseException $exception) {
+                self::assertTrue(ElasticsearchExactMatchQuery::isRejectedByServer($exception));
+            }
+
+            self::assertSame([$body], $this->receivedBodies, $method);
+        }
     }
 
     /**
@@ -172,19 +224,25 @@ final class ElasticsearchServiceTest extends TestCase
     private function createService(array $responses, ?object $denormalized = null): ElasticsearchService
     {
         $this->receivedBodies = [];
+        $this->receivedParameters = [];
 
-        $httpClient = new class($responses, $this->receivedBodies) implements ClientInterface {
+        $httpClient = new class($responses, $this->receivedBodies, $this->receivedParameters) implements ClientInterface {
             /**
-             * @param array<int, ResponseInterface>    $responses
-             * @param array<int, array<string, mixed>> $receivedBodies
+             * @param array<int, ResponseInterface>     $responses
+             * @param array<int, array<string, mixed>>  $receivedBodies
+             * @param array<int, array<string, string>> $receivedParameters
              */
-            public function __construct(private array $responses, private array &$receivedBodies)
+            public function __construct(private array $responses, private array &$receivedBodies, private array &$receivedParameters)
             {
             }
 
             public function sendRequest(RequestInterface $request): ResponseInterface
             {
                 $this->receivedBodies[] = json_decode((string) $request->getBody(), true, 512, \JSON_THROW_ON_ERROR);
+
+                parse_str($request->getUri()->getQuery(), $parameters);
+                ksort($parameters);
+                $this->receivedParameters[] = $parameters;
 
                 $response = array_shift($this->responses);
                 if (null === $response) {

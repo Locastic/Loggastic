@@ -3,6 +3,7 @@
 namespace Locastic\Loggastic\DataProvider;
 
 use Locastic\Loggastic\Exception\FilterNotSupportedException;
+use Locastic\Loggastic\Exception\InvalidActivityLogFilterException;
 use Locastic\Loggastic\Filter\ActivityLogFilter;
 use Locastic\Loggastic\Storage\ActivityLogStorageInterface;
 use Locastic\Loggastic\Storage\FilterableActivityLogStorageInterface;
@@ -30,6 +31,15 @@ final class ActivityLogProvider implements FilterableActivityLogProviderInterfac
 
     public function getActivityLogsByFilter(string $className, ActivityLogFilter $filter, array $sort = [], int $limit = 20, int $offset = 0): array
     {
+        // each storage treats a negative number in its own way: an error, all logs, or one log less
+        if ($limit < 0) {
+            throw InvalidActivityLogFilterException::negativeNumber('limit', $limit);
+        }
+
+        if ($offset < 0) {
+            throw InvalidActivityLogFilterException::negativeNumber('offset', $offset);
+        }
+
         return $this->getFilterableStorage()->findByFilter($className, $filter, $sort, $limit, $offset);
     }
 

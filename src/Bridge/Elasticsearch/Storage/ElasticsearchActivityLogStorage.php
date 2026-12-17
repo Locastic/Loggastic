@@ -2,6 +2,7 @@
 
 namespace Locastic\Loggastic\Bridge\Elasticsearch\Storage;
 
+use Elastic\Elasticsearch\Exception\ClientResponseException;
 use Locastic\Loggastic\Bridge\Elasticsearch\Context\ElasticsearchContextFactoryInterface;
 use Locastic\Loggastic\Bridge\Elasticsearch\ElasticsearchCountServiceInterface;
 use Locastic\Loggastic\Bridge\Elasticsearch\ElasticsearchServiceInterface;
@@ -15,6 +16,8 @@ use Locastic\Loggastic\Storage\FilterableActivityLogStorageInterface;
 
 final class ElasticsearchActivityLogStorage implements FilterableActivityLogStorageInterface
 {
+    private const FILTER_SORT_FIELDS = ['loggedAt', 'action', 'objectId'];
+
     public function __construct(
         private readonly ElasticsearchServiceInterface $elasticsearchService,
         private readonly ElasticsearchContextFactoryInterface $elasticsearchContextFactory,
@@ -88,26 +91,39 @@ final class ElasticsearchActivityLogStorage implements FilterableActivityLogStor
     }
 
     /**
+     * The sort uses only the fields "loggedAt", "action" and "objectId", as the
+     * other storages do. The server can sort by "action" and "objectId" only if
+     * the index maps them as "keyword": the default mapping saves them as text.
+     *
      * @param array<string, string> $sort
      *
      * @return array<int, ActivityLogInterface>
+     *
+     * @throws FilterNotSupportedException when the server does not permit the exact check of the object ID, action and user conditions
      */
     public function findByFilter(string $className, ActivityLogFilter $filter, array $sort = [], int $limit = 20, int $offset = 0): array
     {
         $elasticContext = $this->elasticsearchContextFactory->create($className);
 
         $body = ElasticsearchActivityLogFilterQueryBuilder::build($filter);
-        $body['sort'] = $sort;
+        $body['sort'] = self::createFilterSort($sort);
 
-        return $this->elasticsearchService->getCollection(
-            $elasticContext->getActivityLogIndex(),
-            ActivityLog::class,
-            $body,
-            $limit,
-            $offset
-        );
+        try {
+            return $this->elasticsearchService->getCollection(
+                $elasticContext->getActivityLogIndex(),
+                ActivityLog::class,
+                $body,
+                $limit,
+                $offset
+            );
+        } catch (ClientResponseException $exception) {
+            throw self::convertFilterError($exception);
+        }
     }
 
+    /**
+     * @throws FilterNotSupportedException when the Elasticsearch service cannot count, or when the server does not permit the exact check of the object ID, action and user conditions
+     */
     public function countByFilter(string $className, ActivityLogFilter $filter): int
     {
         if (!$this->elasticsearchService instanceof ElasticsearchCountServiceInterface) {
@@ -116,9 +132,45 @@ final class ElasticsearchActivityLogStorage implements FilterableActivityLogStor
 
         $elasticContext = $this->elasticsearchContextFactory->create($className);
 
-        return $this->elasticsearchService->countCollection(
-            $elasticContext->getActivityLogIndex(),
-            ElasticsearchActivityLogFilterQueryBuilder::build($filter)
-        );
+        try {
+            return $this->elasticsearchService->countCollection(
+                $elasticContext->getActivityLogIndex(),
+                ElasticsearchActivityLogFilterQueryBuilder::build($filter)
+            );
+        } catch (ClientResponseException $exception) {
+            throw self::convertFilterError($exception);
+        }
+    }
+
+    /**
+     * The older reads send the sort of the caller to the server as it is. A sort
+     * can hold a script, so the filter read sends only known fields and directions.
+     *
+     * @param array<mixed> $sort
+     *
+     * @return array<string, string>
+     */
+    private static function createFilterSort(array $sort): array
+    {
+        $filterSort = [];
+
+        foreach ($sort as $field => $direction) {
+            if (\in_array($field, self::FILTER_SORT_FIELDS, true)) {
+                $filterSort[$field] = \is_string($direction) && 'desc' === strtolower($direction) ? 'desc' : 'asc';
+            }
+        }
+
+        return $filterSort;
+    }
+
+    /**
+     * The filter must not return more logs than asked. If the server does not
+     * permit the exact check, the read stops with instructions.
+     */
+    private static function convertFilterError(ClientResponseException $exception): \Throwable
+    {
+        return ElasticsearchExactMatchQuery::isRejectedByServer($exception)
+            ? FilterNotSupportedException::forElasticsearchServer($exception)
+            : $exception;
     }
 }

@@ -142,9 +142,10 @@ final class ElasticsearchService implements ElasticsearchServiceInterface, Elast
     }
 
     /**
-     * Runs a search. If the server does not permit the exact checks of the
-     * search body (see ElasticsearchExactMatchQuery), runs the search again
-     * with no exact checks, so the read does not fail on such a server.
+     * Runs a search. If the server does not permit the optional exact checks of
+     * the search body (see ElasticsearchExactMatchQuery), runs the search again
+     * with no exact checks, so the read does not fail on such a server. A body
+     * with required exact checks is not sent again: its error goes to the caller.
      *
      * @param array<string, mixed> $request
      */
@@ -157,11 +158,11 @@ final class ElasticsearchService implements ElasticsearchServiceInterface, Elast
         } catch (ClientResponseException $exception) {
             $body = $request['body'] ?? [];
 
-            if (!ElasticsearchExactMatchQuery::hasExactChecks($body) || !ElasticsearchExactMatchQuery::isRejectedByServer($exception)) {
+            if (!ElasticsearchExactMatchQuery::hasOptionalExactChecks($body) || !ElasticsearchExactMatchQuery::isRejectedByServer($exception)) {
                 throw $exception;
             }
 
-            $request['body'] = ElasticsearchExactMatchQuery::removeExactChecks($body);
+            $request['body'] = ElasticsearchExactMatchQuery::removeOptionalExactChecks($body);
         }
 
         return $client->search($request);

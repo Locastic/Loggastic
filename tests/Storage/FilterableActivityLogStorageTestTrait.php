@@ -31,6 +31,15 @@ trait FilterableActivityLogStorageTestTrait
      */
     abstract protected function createEmptyStorage(): FilterableActivityLogStorageInterface;
 
+    /**
+     * The default collation of MySQL and MariaDB does not compare the letter case
+     * of the action and of the object ID.
+     */
+    protected function comparesLetterCase(): bool
+    {
+        return true;
+    }
+
     protected function setUpFilterableStorage(): void
     {
         $this->storage = $this->createEmptyStorage();
@@ -95,11 +104,26 @@ trait FilterableActivityLogStorageTestTrait
         self::assertSame(['Edited', 'Edited'], $this->findActions(new ActivityLogFilter(action: 'Edited')));
         self::assertSame(2, $this->storage->countByFilter(self::LOGGED_CLASS, new ActivityLogFilter(action: 'Edited')));
 
-        // neither "Created by import" nor "created"
-        self::assertSame(['15'], $this->findObjectIds(new ActivityLogFilter(action: 'Created')));
+        // not "Created by import"
         self::assertSame([self::UUID], $this->findObjectIds(new ActivityLogFilter(action: 'Created by import')));
-        self::assertSame(['16'], $this->findObjectIds(new ActivityLogFilter(action: 'created')));
         self::assertSame([], $this->findObjectIds(new ActivityLogFilter(action: 'Create')));
+
+        // "Created" and "created" are different actions, if the storage compares the letter case
+        self::assertSame($this->comparesLetterCase() ? ['15'] : ['15', '16'], $this->findObjectIds(new ActivityLogFilter(action: 'Created')));
+        self::assertSame($this->comparesLetterCase() ? ['16'] : ['15', '16'], $this->findObjectIds(new ActivityLogFilter(action: 'created')));
+    }
+
+    /**
+     * An empty string is a value, and not "no condition": a search form gives null
+     * for an empty field.
+     */
+    public function testAnEmptyActionIsAValue(): void
+    {
+        $this->save(self::LOGGED_CLASS, '98', '', new \DateTime('2026-07-07 09:00:00', new \DateTimeZone('UTC')), null);
+
+        self::assertSame(['98'], $this->findObjectIds(new ActivityLogFilter(action: '')));
+        self::assertSame(1, $this->storage->countByFilter(self::LOGGED_CLASS, new ActivityLogFilter(action: '')));
+        self::assertSame(7, $this->storage->countByFilter(self::LOGGED_CLASS, new ActivityLogFilter(action: null)));
     }
 
     public function testUserFilterMatchesOneSavedUserField(): void
@@ -149,6 +173,65 @@ trait FilterableActivityLogStorageTestTrait
 
         self::assertSame(['100'], $this->findObjectIds(new ActivityLogFilter(user: ['username' => '²'])));
         self::assertSame(1, $this->storage->countByFilter(self::LOGGED_CLASS, new ActivityLogFilter(user: ['username' => '²'])));
+    }
+
+    /**
+     * The user condition compares text and whole numbers. A storage that compares the
+     * text form of each saved value also finds other types: "true" finds the boolean
+     * true, "null" finds a field with no value, and "5.5" finds a decimal number.
+     *
+     * @dataProvider provideUserConditionsForValuesOfOtherTypes
+     *
+     * @param array<string, string|int> $userCondition
+     */
+    public function testUserFilterNeverMatchesASavedValueThatIsNotTextOrAWholeNumber(array $userCondition): void
+    {
+        $this->save(self::LOGGED_CLASS, '77', 'Edited', new \DateTime('2026-07-07 10:00:00', new \DateTimeZone('UTC')), [
+            'username' => 'typed',
+            'active' => true,
+            'blocked' => false,
+            'score' => 5.5,
+            'email' => null,
+            'roles' => ['ROLE_ADMIN'],
+            'company' => ['name' => 'Acme'],
+        ]);
+
+        self::assertSame(['77'], $this->findObjectIds(new ActivityLogFilter(user: ['username' => 'typed'])));
+
+        $filter = new ActivityLogFilter(user: $userCondition);
+
+        self::assertSame([], $this->findObjectIds($filter));
+        self::assertSame(0, $this->storage->countByFilter(self::LOGGED_CLASS, $filter));
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string|int>}>
+     */
+    public static function provideUserConditionsForValuesOfOtherTypes(): iterable
+    {
+        yield 'boolean true as 1' => [['active' => 1]];
+        yield 'boolean true as text' => [['active' => 'true']];
+        yield 'boolean false as 0' => [['blocked' => 0]];
+        yield 'boolean false as text' => [['blocked' => 'false']];
+        yield 'boolean false as empty text' => [['blocked' => '']];
+        yield 'decimal number' => [['score' => '5.5']];
+        yield 'whole part of a decimal number' => [['score' => 5]];
+        yield 'no value as text' => [['email' => 'null']];
+        yield 'no value as empty text' => [['email' => '']];
+        yield 'one value of a list' => [['roles' => 'ROLE_ADMIN']];
+        yield 'list as JSON' => [['roles' => '["ROLE_ADMIN"]']];
+        yield 'object as JSON' => [['company' => '{"name":"Acme"}']];
+    }
+
+    public function testUserFilterFindsAWholeNumberThatIsSavedAsTextOrAsNumber(): void
+    {
+        $this->save(self::LOGGED_CLASS, '78', 'Edited', new \DateTime('2026-07-07 10:00:00', new \DateTimeZone('UTC')), ['username' => 'bruno', 'id' => '700', 'legacyId' => -3]);
+
+        self::assertSame(['78'], $this->findObjectIds(new ActivityLogFilter(user: ['id' => 700])));
+        self::assertSame(['78'], $this->findObjectIds(new ActivityLogFilter(user: ['id' => '700'])));
+        self::assertSame(['78'], $this->findObjectIds(new ActivityLogFilter(user: ['legacyId' => -3])));
+        self::assertSame(['78'], $this->findObjectIds(new ActivityLogFilter(user: ['legacyId' => '-3'])));
+        self::assertSame([], $this->findObjectIds(new ActivityLogFilter(user: ['legacyId' => '3'])));
     }
 
     public function testLoggedFromIncludesTheGivenInstant(): void
@@ -239,7 +322,7 @@ trait FilterableActivityLogStorageTestTrait
     }
 
     /**
-     * @param array<string, string|int>|null $user
+     * @param array<string, mixed>|null $user
      */
     private function save(string $className, string $objectId, string $action, \DateTime $loggedAt, ?array $user): void
     {

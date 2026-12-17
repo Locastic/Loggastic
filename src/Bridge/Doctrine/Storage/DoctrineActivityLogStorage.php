@@ -146,12 +146,15 @@ final class DoctrineActivityLogStorage implements FilterableActivityLogStorageIn
 
         $userCondition = 0;
         foreach ($filter->getUser() as $field => $value) {
+            // each named parameter is used one time, so the SQL does not depend on how DBAL or a driver handles a repeated name
             $fieldParameter = 'userField'.$userCondition;
+            $typeFieldParameter = 'userTypeField'.$userCondition;
             $valueParameter = 'userValue'.$userCondition++;
 
             $queryBuilder
-                ->andWhere($this->getUserFieldSql(':'.$fieldParameter).' = :'.$valueParameter)
+                ->andWhere($this->getUserConditionSql(':'.$fieldParameter, ':'.$typeFieldParameter, ':'.$valueParameter, $value))
                 ->setParameter($fieldParameter, $this->getUserFieldReference($field))
+                ->setParameter($typeFieldParameter, $this->getUserFieldReference($field))
                 ->setParameter($valueParameter, $value);
         }
 
@@ -172,23 +175,51 @@ final class DoctrineActivityLogStorage implements FilterableActivityLogStorageIn
     }
 
     /**
-     * SQL that reads one field of the user_data JSON column as text. Each database
-     * platform has its own JSON functions, and SQL has no common syntax for them.
+     * SQL that is true when one field of the user_data JSON column has the value, saved as
+     * text or as a whole number. The other storages compare the same two types.
+     *
+     * The first part compares the text form of the saved value. Each database platform has
+     * its own JSON functions, and SQL has no common syntax for them. The second part checks
+     * the JSON type, because the text form alone also matches other types: "true" matches
+     * the boolean true, "null" matches a JSON null, and "5.5" matches a decimal number.
+     *
+     * The two parts are one CASE expression, and not two conditions, for two reasons. The
+     * type check runs only for the rows that have the value. And the query planner sees one
+     * condition: with two conditions, PostgreSQL expects fewer rows and then reads and sorts
+     * all logs of the class for each page.
      */
-    private function getUserFieldSql(string $fieldPlaceholder): string
+    private function getUserConditionSql(string $fieldPlaceholder, string $typeFieldPlaceholder, string $valuePlaceholder, string $value): string
     {
         $platform = $this->connection->getDatabasePlatform();
 
-        return match (true) {
-            $platform instanceof SQLitePlatform => sprintf('CAST(json_extract(user_data, %s) AS TEXT)', $fieldPlaceholder),
-            $platform instanceof AbstractMySQLPlatform => sprintf('JSON_UNQUOTE(JSON_EXTRACT(user_data, %s))', $fieldPlaceholder),
-            $platform instanceof PostgreSQLPlatform => sprintf('json_extract_path_text(CAST(user_data AS JSON), %s)', $fieldPlaceholder),
+        [$textSql, $typeSql, $false] = match (true) {
+            $platform instanceof SQLitePlatform => [
+                sprintf('CAST(json_extract(user_data, %s) AS TEXT)', $fieldPlaceholder),
+                sprintf("json_type(user_data, %s) IN ('text', 'integer')", $typeFieldPlaceholder),
+                '0',
+            ],
+            $platform instanceof AbstractMySQLPlatform => [
+                sprintf('JSON_UNQUOTE(JSON_EXTRACT(user_data, %s))', $fieldPlaceholder),
+                sprintf("JSON_TYPE(JSON_EXTRACT(user_data, %s)) IN ('STRING', 'INTEGER', 'UNSIGNED INTEGER')", $typeFieldPlaceholder),
+                '0',
+            ],
+            $platform instanceof PostgreSQLPlatform => [
+                sprintf('json_extract_path_text(CAST(user_data AS JSON), %s)', $fieldPlaceholder),
+                // PostgreSQL has one type for all numbers. A number that has the text of a whole number is a whole number.
+                sprintf(
+                    1 === preg_match('/^-?[0-9]+$/D', $value) ? "json_typeof(json_extract_path(CAST(user_data AS JSON), %s)) IN ('string', 'number')" : "json_typeof(json_extract_path(CAST(user_data AS JSON), %s)) = 'string'",
+                    $typeFieldPlaceholder
+                ),
+                'false',
+            ],
             default => throw new FilterNotSupportedException(sprintf('The Doctrine storage cannot filter activity logs by user on the database platform "%s". The user filter works on SQLite, MySQL, MariaDB and PostgreSQL.', get_debug_type($platform))),
         };
+
+        return sprintf('CASE WHEN %s = %s THEN %s ELSE %s END', $textSql, $valuePlaceholder, $typeSql, $false);
     }
 
     /**
-     * The value for the placeholder of getUserFieldSql(): a JSON path on SQLite, MySQL
+     * The value for the field placeholders of getUserConditionSql(): a JSON path on SQLite, MySQL
      * and MariaDB, the field name on PostgreSQL. The filter allows only letters, digits,
      * "_" and "-" in a field name, so the quoted path needs no escaping.
      */

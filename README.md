@@ -389,10 +389,26 @@ All arguments of `ActivityLogFilter` are optional. A log must match all the cond
 
 Good to know:
 - A condition compares the complete value. The action `Created` does not find `Created by import`, and the object ID `15` does not find `15-b`.
-- The `user` condition reads the fields that Loggastic saved with each log. A log without a logged-in user never matches it. A field name can have letters, digits, `_` and `-`.
+- An empty string is a value. For a condition that has no value, for example an empty field of a search form, give `null`. A filter with `action: ''` finds only the logs that have an empty action.
+- The `user` condition reads the fields that Loggastic saved with each log. A log without a logged-in user never matches it. A field name can have letters, digits, `_` and `-`. It cannot be a whole number, for example `5`.
+- The `user` condition compares text and whole numbers. A saved value of another type never matches, for example a boolean, a decimal number or the list of `roles`.
+- Write the field names of the `user` condition in your code. If you give it an array from the HTTP request, the request selects the fields.
+- The sort fields are `loggedAt`, `action` and `objectId`. Other names are ignored.
+- The limit and the offset are 0 or more. A negative number throws `Locastic\Loggastic\Exception\InvalidActivityLogFilterException`.
 - The saved timestamps have a precision of one second.
-- With the `doctrine` storage, the `user` condition works on SQLite, MySQL, MariaDB and PostgreSQL. On another database platform it throws `Locastic\Loggastic\Exception\FilterNotSupportedException`. The object ID and the action use the collation of the table. The default collation of MySQL and MariaDB ignores letter case, so the action `created` also finds `Created` there.
-- With the `elasticsearch` storage, the filters work on your existing indexes and logs. The query uses runtime fields with a Painless script, which Elasticsearch permits by default. A server that does not permit them, for example with `search.allow_expensive_queries: false`, compares only the words of a value and ignores letter case. There, the object ID `15` also finds `15-b`, the user `ana` also finds `Ana Maria`, and a value with no letter and no digit finds nothing. The count has the same limits.
+- If you decorate the `ActivityLogProviderInterface` service, implement `FilterableActivityLogProviderInterface` in your decorator. The reads by filter also go through your decorator, and never around it. With a decorator that does not implement the interface, they throw `FilterNotSupportedException`.
+
+With the `doctrine` storage:
+- The `user` condition works on SQLite, MySQL, MariaDB and PostgreSQL. On another database platform it throws `Locastic\Loggastic\Exception\FilterNotSupportedException`.
+- The object ID and the action use the collation of the table. The default collation of MySQL and MariaDB ignores letter case, so the action `created` also finds `Created` there.
+
+With the `elasticsearch` storage:
+- The filters work on your existing indexes and logs. The conditions `objectId`, `action` and `user` use runtime fields with a Painless script, which Elasticsearch permits by default.
+- On a server that does not permit them, for example with `search.allow_expensive_queries: false`, a filter with one of these conditions throws `FilterNotSupportedException`. It does not return a less exact result. A filter with only a date range works on such a server.
+- The exact comparison reads each log that the indexed part of the query finds. A filter by action or user that matches several hundred thousand logs can take seconds. Add a date range or an object ID to such a filter.
+- Sort by `loggedAt`. The default index mapping saves the action and the object ID as text, and Elasticsearch returns an error for a sort by a text field.
+- A read gives only the first 10,000 logs of a result (`index.max_result_window`). If the offset plus the limit is more than 10,000, Elasticsearch returns an error. The count has no such limit.
+- If you decorate the `ElasticsearchServiceInterface` service, also implement `Locastic\Loggastic\Bridge\Elasticsearch\ElasticsearchCountServiceInterface` in your decorator. Without it, `countActivityLogsByFilter()` throws `FilterNotSupportedException`.
 
 #### Expose activity logs as an API Platform endpoint (any storage)
 Loggastic has no dependency on API Platform. The examples in this section and in the next section are tested with API Platform 4.1, 4.2, 4.3, 4.4 and 5.0.
@@ -584,7 +600,7 @@ services:
 
 The loggers, message handlers, data providers and console commands will use your implementations without any further changes.
 
-To read logs by filter from your storage (see [Filter and count activity logs](#filter-and-count-activity-logs)), implement `Locastic\Loggastic\Storage\FilterableActivityLogStorageInterface` in your activity log storage. It extends `ActivityLogStorageInterface` with the `findByFilter()` and `countByFilter()` methods. Without it, the filter methods of the provider throw `Locastic\Loggastic\Exception\FilterNotSupportedException`.
+To read logs by filter from your storage (see [Filter and count activity logs](#filter-and-count-activity-logs)), implement `Locastic\Loggastic\Storage\FilterableActivityLogStorageInterface` in your activity log storage. It extends `ActivityLogStorageInterface` with the `findByFilter()` and `countByFilter()` methods. Without it, the filter methods of the provider throw `Locastic\Loggastic\Exception\FilterNotSupportedException`. Apply each condition that the filter has, or throw `FilterNotSupportedException`. Do not ignore a condition, because the result then has logs that the caller did not ask for.
 
 ## Console commands
 

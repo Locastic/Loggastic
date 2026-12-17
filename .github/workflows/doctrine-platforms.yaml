@@ -1,0 +1,51 @@
+name: Doctrine platforms
+
+# The Doctrine storage has its own SQL for the user condition on each database platform.
+# The other workflows use SQLite. This workflow runs the filter tests of the Doctrine
+# storage on the other platforms.
+
+on:
+    push:
+        branches: [ master ]
+    pull_request:
+        branches: [ master ]
+
+jobs:
+    filter-tests:
+        runs-on: ubuntu-latest
+        name: Doctrine storage on ${{ matrix.platform }}
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - platform: 'MySQL 8.4'
+                      start: 'docker run -d --name database -p 3306:3306 -e MYSQL_ROOT_PASSWORD=loggastic -e MYSQL_DATABASE=loggastic mysql:8.4'
+                      ready: 'docker exec database mysqladmin ping -h 127.0.0.1 -uroot -ploggastic --silent'
+                      url: 'mysql://root:loggastic@127.0.0.1:3306/loggastic?charset=utf8mb4'
+                    - platform: 'MariaDB 11.4'
+                      start: 'docker run -d --name database -p 3306:3306 -e MARIADB_ROOT_PASSWORD=loggastic -e MARIADB_DATABASE=loggastic mariadb:11.4'
+                      ready: 'docker exec database mariadb-admin ping -h 127.0.0.1 -uroot -ploggastic --silent'
+                      url: 'mysql://root:loggastic@127.0.0.1:3306/loggastic?charset=utf8mb4'
+                    - platform: 'PostgreSQL 16'
+                      start: 'docker run -d --name database -p 5432:5432 -e POSTGRES_PASSWORD=loggastic -e POSTGRES_DB=loggastic postgres:16-alpine'
+                      ready: 'docker exec database pg_isready -h 127.0.0.1 -U postgres -d loggastic'
+                      url: 'postgresql://postgres:loggastic@127.0.0.1:5432/loggastic'
+        steps:
+            - name: Start the database
+              run: ${{ matrix.start }}
+            - uses: actions/checkout@v4
+            - uses: shivammathur/setup-php@v2
+              with:
+                  php-version: '8.2'
+                  extensions: pdo_mysql, pdo_pgsql
+                  coverage: none
+            - name: Install Dependencies
+              run: composer install -q --no-ansi --no-interaction --no-scripts --no-progress --prefer-dist
+            - name: Wait for the database
+              run: |
+                  for i in $(seq 1 60); do ${{ matrix.ready }} && exit 0; sleep 2; done
+                  docker logs database; exit 1
+            - name: Run the filter tests of the Doctrine storage
+              env:
+                  LOGGASTIC_TEST_DATABASE_URL: ${{ matrix.url }}
+              run: vendor/bin/simple-phpunit tests/IntegrationTest/Bridge/Doctrine/DoctrineActivityLogFilterTest.php

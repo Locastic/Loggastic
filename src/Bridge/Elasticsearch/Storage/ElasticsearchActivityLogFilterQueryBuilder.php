@@ -12,8 +12,12 @@ use Locastic\Loggastic\Filter\ActivityLogFilter;
  *
  * ElasticsearchExactMatchQuery compares the text conditions with the complete
  * saved values, so the result is exact with every index mapping and for logs
- * that are already saved. The filter also finds a value with no letter and no
- * digit, for example the username "---", as the other storages do.
+ * that are already saved. The exact checks are required: on a server that does
+ * not permit them, the search fails and does not return more logs than asked.
+ * The filter also finds a value with no letter and no digit, for example the
+ * username "---", as the other storages do. This needs a field that the index
+ * maps as text, which is the default. In a field with another mapping, for
+ * example a number, such a value finds nothing.
  *
  * @internal
  */
@@ -35,7 +39,7 @@ final class ElasticsearchActivityLogFilterQueryBuilder
             $values['user.'.$field] = $value;
         }
 
-        $body = [] === $values ? [] : ElasticsearchExactMatchQuery::createBody($values, findValuesWithNoWords: true);
+        $body = [] === $values ? [] : ElasticsearchExactMatchQuery::createBody($values, exactCheckRequired: true);
 
         $range = [];
         if (null !== $filter->getLoggedFrom()) {

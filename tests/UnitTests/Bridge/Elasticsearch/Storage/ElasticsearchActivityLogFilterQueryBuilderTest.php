@@ -19,47 +19,45 @@ final class ElasticsearchActivityLogFilterQueryBuilderTest extends TestCase
         self::assertSame([], ElasticsearchActivityLogFilterQueryBuilder::build(new ActivityLogFilter()));
     }
 
-    public function testAnExactConditionHasAnIndexedCheckAndAnExactCheck(): void
+    public function testAnExactConditionHasAnIndexedCheckAndARequiredExactCheck(): void
     {
         $body = ElasticsearchActivityLogFilterQueryBuilder::build(new ActivityLogFilter(action: 'Edited'));
 
-        self::assertSame(['loggastic_exact_0'], array_keys($body['runtime_mappings']));
-        self::assertSame('keyword', $body['runtime_mappings']['loggastic_exact_0']['type']);
-        self::assertSame(['path' => ['action']], $body['runtime_mappings']['loggastic_exact_0']['script']['params']);
+        self::assertSame(['loggastic_required_0'], array_keys($body['runtime_mappings']));
+        self::assertSame('keyword', $body['runtime_mappings']['loggastic_required_0']['type']);
+        self::assertSame(['path' => ['action']], $body['runtime_mappings']['loggastic_required_0']['script']['params']);
 
         self::assertSame([
-            ['multi_match' => ['query' => 'Edited', 'fields' => ['action'], 'type' => 'phrase', 'lenient' => true]],
-            ['term' => ['loggastic_exact_0' => 'Edited']],
+            self::phraseQuery('action', 'Edited'),
+            ['term' => ['loggastic_required_0' => 'Edited']],
         ], $body['query']['bool']['filter']);
     }
 
-    public function testAValueWithoutLettersAndDigitsHasOnlyTheExactCheck(): void
+    /**
+     * On a server that does not permit the exact checks, ElasticsearchService
+     * runs a search again with no optional exact checks. The filter must not
+     * get that second search: it would return more logs than asked.
+     *
+     * @dataProvider provideFiltersWithATextCondition
+     */
+    public function testAFilterSearchIsNeverRunWithNoExactChecks(ActivityLogFilter $filter): void
     {
-        // the analyzer of a text field removes such a value, so the indexed check would never match
-        $body = ElasticsearchActivityLogFilterQueryBuilder::build(new ActivityLogFilter(action: '---'));
+        $body = ElasticsearchActivityLogFilterQueryBuilder::build($filter);
 
-        self::assertSame([['term' => ['loggastic_exact_0' => '---']]], $body['query']['bool']['filter']);
+        self::assertFalse(ElasticsearchExactMatchQuery::hasOptionalExactChecks($body));
+        self::assertSame($body, ElasticsearchExactMatchQuery::removeOptionalExactChecks($body));
     }
 
     /**
-     * ElasticsearchService removes the exact checks for a server that does not
-     * permit them. A condition that disappears there would return the logs of
-     * all objects.
+     * @return iterable<string, array{ActivityLogFilter}>
      */
-    public function testEachConditionStaysOnAServerThatDoesNotPermitExactChecks(): void
+    public static function provideFiltersWithATextCondition(): iterable
     {
-        $body = ElasticsearchActivityLogFilterQueryBuilder::build(new ActivityLogFilter(
-            objectId: '---',
-            user: ['username' => 'ana'],
-            loggedBefore: new \DateTimeImmutable('2026-07-04 00:00:00', new \DateTimeZone('UTC')),
-        ));
-
-        self::assertTrue(ElasticsearchExactMatchQuery::hasExactChecks($body));
-        self::assertSame(['query' => ['bool' => ['filter' => [
-            ['multi_match' => ['query' => '---', 'fields' => ['objectId'], 'type' => 'phrase', 'lenient' => true]],
-            ['multi_match' => ['query' => 'ana', 'fields' => ['user.username'], 'type' => 'phrase', 'lenient' => true]],
-            ['range' => ['loggedAt' => ['lt' => '2026-07-04T00:00:00+00:00', 'format' => 'strict_date_optional_time']]],
-        ]]]], ElasticsearchExactMatchQuery::removeExactChecks($body));
+        yield 'object ID' => [new ActivityLogFilter(objectId: '15')];
+        yield 'action' => [new ActivityLogFilter(action: 'Edited')];
+        yield 'user' => [new ActivityLogFilter(user: ['username' => 'ana'])];
+        yield 'value with no letter and no digit' => [new ActivityLogFilter(user: ['username' => '---'])];
+        yield 'all conditions' => [new ActivityLogFilter(objectId: '---', action: 'Edited', user: ['username' => 'ana'], loggedBefore: new \DateTimeImmutable('2026-07-04 00:00:00', new \DateTimeZone('UTC')))];
     }
 
     public function testAllConditions(): void
@@ -73,22 +71,22 @@ final class ElasticsearchActivityLogFilterQueryBuilderTest extends TestCase
         ));
 
         self::assertSame(
-            ['loggastic_exact_0', 'loggastic_exact_1', 'loggastic_exact_2', 'loggastic_exact_3'],
+            ['loggastic_required_0', 'loggastic_required_1', 'loggastic_required_2', 'loggastic_required_3'],
             array_keys($body['runtime_mappings'])
         );
-        self::assertSame(['path' => ['objectId']], $body['runtime_mappings']['loggastic_exact_0']['script']['params']);
-        self::assertSame(['path' => ['user', 'username']], $body['runtime_mappings']['loggastic_exact_2']['script']['params']);
-        self::assertSame(['path' => ['user', 'id']], $body['runtime_mappings']['loggastic_exact_3']['script']['params']);
+        self::assertSame(['path' => ['objectId']], $body['runtime_mappings']['loggastic_required_0']['script']['params']);
+        self::assertSame(['path' => ['user', 'username']], $body['runtime_mappings']['loggastic_required_2']['script']['params']);
+        self::assertSame(['path' => ['user', 'id']], $body['runtime_mappings']['loggastic_required_3']['script']['params']);
 
         self::assertSame([
-            ['multi_match' => ['query' => '15', 'fields' => ['objectId'], 'type' => 'phrase', 'lenient' => true]],
-            ['term' => ['loggastic_exact_0' => '15']],
-            ['multi_match' => ['query' => 'Edited', 'fields' => ['action'], 'type' => 'phrase', 'lenient' => true]],
-            ['term' => ['loggastic_exact_1' => 'Edited']],
-            ['multi_match' => ['query' => 'ana', 'fields' => ['user.username'], 'type' => 'phrase', 'lenient' => true]],
-            ['term' => ['loggastic_exact_2' => 'ana']],
-            ['multi_match' => ['query' => '5', 'fields' => ['user.id'], 'type' => 'phrase', 'lenient' => true]],
-            ['term' => ['loggastic_exact_3' => '5']],
+            self::phraseQuery('objectId', '15'),
+            ['term' => ['loggastic_required_0' => '15']],
+            self::phraseQuery('action', 'Edited'),
+            ['term' => ['loggastic_required_1' => 'Edited']],
+            self::phraseQuery('user.username', 'ana'),
+            ['term' => ['loggastic_required_2' => 'ana']],
+            self::phraseQuery('user.id', '5'),
+            ['term' => ['loggastic_required_3' => '5']],
             ['range' => ['loggedAt' => [
                 'gte' => '2026-07-03T11:00:00+00:00',
                 'lt' => '2026-07-04T00:00:00+00:00',
@@ -107,5 +105,17 @@ final class ElasticsearchActivityLogFilterQueryBuilderTest extends TestCase
         self::assertSame([
             ['range' => ['loggedAt' => ['lt' => '2026-07-04T00:00:00+00:00', 'format' => 'strict_date_optional_time']]],
         ], $body['query']['bool']['filter']);
+    }
+
+    /**
+     * The indexed check of a filter condition. Elasticsearch decides if the
+     * value has words: for a value with no words, for example "---", the check
+     * keeps all logs, and the exact check finds the value.
+     *
+     * @return array{multi_match: array<string, mixed>}
+     */
+    private static function phraseQuery(string $field, string $value): array
+    {
+        return ['multi_match' => ['query' => $value, 'fields' => [$field], 'type' => 'phrase', 'lenient' => true, 'zero_terms_query' => 'all']];
     }
 }

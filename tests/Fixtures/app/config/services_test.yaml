@@ -12,3 +12,9 @@ services:
     Locastic\Loggastic\DataProvider\ActivityLogProvider:
         autowire: true
         public: true
+
+    # No service of the test application uses the reads by filter, and the container removes a
+    # private service with no user. This public alias keeps the service of the bundle for the tests.
+    test.filterable_activity_log_provider:
+        alias: 'Locastic\Loggastic\DataProvider\FilterableActivityLogProviderInterface'
+        public: true

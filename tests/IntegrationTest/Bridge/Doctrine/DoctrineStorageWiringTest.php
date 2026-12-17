@@ -8,6 +8,8 @@ use Locastic\Loggastic\Bridge\Doctrine\Storage\DoctrineStorageInitializer;
 use Locastic\Loggastic\Bridge\Doctrine\Storage\DoctrineStorageSchemaListener;
 use Locastic\Loggastic\Bridge\Elasticsearch\ElasticsearchService;
 use Locastic\Loggastic\DataProvider\ActivityLogProvider;
+use Locastic\Loggastic\DataProvider\ActivityLogProviderInterface;
+use Locastic\Loggastic\DataProvider\FilterableActivityLogProvider;
 use Locastic\Loggastic\DataProvider\FilterableActivityLogProviderInterface;
 use Locastic\Loggastic\Storage\ActivityLogStorageInterface;
 use Locastic\Loggastic\Storage\CurrentDataTrackerStorageInterface;
@@ -49,7 +51,8 @@ class DoctrineStorageWiringTest extends KernelTestCase
         $container = self::getContainer();
 
         self::assertInstanceOf(FilterableActivityLogStorageInterface::class, $container->get(ActivityLogStorageInterface::class));
-        self::assertInstanceOf(ActivityLogProvider::class, $container->get(FilterableActivityLogProviderInterface::class));
+        self::assertInstanceOf(ActivityLogProvider::class, $container->get(ActivityLogProviderInterface::class));
+        self::assertInstanceOf(FilterableActivityLogProvider::class, $container->get(FilterableActivityLogProviderInterface::class));
     }
 
     public function testElasticsearchServicesAreNotRegistered(): void

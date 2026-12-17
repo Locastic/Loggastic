@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Locastic\Loggastic\Tests\UnitTests\Bridge\Elasticsearch\Storage;
 
+use Elastic\Elasticsearch\Exception\ClientResponseException;
 use Locastic\Loggastic\Bridge\Elasticsearch\Context\ElasticsearchContext;
 use Locastic\Loggastic\Bridge\Elasticsearch\Context\ElasticsearchContextFactory;
 use Locastic\Loggastic\Bridge\Elasticsearch\Context\ElasticsearchContextFactoryInterface;
@@ -102,6 +103,146 @@ final class ElasticsearchActivityLogStorageTest extends TestCase
         $storage = new ElasticsearchActivityLogStorage($elasticsearchService, new ElasticsearchContextFactory());
 
         self::assertSame([$log], $storage->findByFilter(DummyProduct::class, $filter, ['loggedAt' => 'desc'], 10, 30));
+    }
+
+    /**
+     * A sort of the caller that goes to the server with no check can hold a
+     * script. The other storages also use only these three fields.
+     *
+     * @dataProvider provideSorts
+     *
+     * @param array<mixed>          $sort
+     * @param array<string, string> $expectedSort
+     */
+    public function testFindByFilterSendsOnlyKnownSortFieldsAndDirections(array $sort, array $expectedSort): void
+    {
+        $elasticsearchService = $this->createMock(ElasticsearchServiceInterface::class);
+        $elasticsearchService->expects(self::once())
+            ->method('getCollection')
+            ->with(
+                'dummy_product_activity_log',
+                ActivityLog::class,
+                self::callback(static function (array $body) use ($expectedSort): bool {
+                    self::assertSame($expectedSort, $body['sort']);
+
+                    return true;
+                })
+            )
+            ->willReturn([]);
+
+        $storage = new ElasticsearchActivityLogStorage($elasticsearchService, new ElasticsearchContextFactory());
+
+        $storage->findByFilter(DummyProduct::class, new ActivityLogFilter(), $sort);
+    }
+
+    /**
+     * @return iterable<string, array{array<mixed>, array<string, string>}>
+     */
+    public static function provideSorts(): iterable
+    {
+        yield 'no sort' => [[], []];
+        yield 'the three sort fields' => [
+            ['loggedAt' => 'desc', 'action' => 'asc', 'objectId' => 'DESC'],
+            ['loggedAt' => 'desc', 'action' => 'asc', 'objectId' => 'desc'],
+        ];
+        yield 'unknown direction' => [['loggedAt' => 'newest'], ['loggedAt' => 'asc']];
+        yield 'sort options in place of a direction' => [['loggedAt' => ['order' => 'desc', 'missing' => '_first']], ['loggedAt' => 'asc']];
+        yield 'script' => [
+            ['_script' => ['type' => 'number', 'script' => ['source' => 'while (true) {}'], 'order' => 'asc'], 'loggedAt' => 'desc'],
+            ['loggedAt' => 'desc'],
+        ];
+        yield 'other field' => [['user.username' => 'asc', 'dataChanges' => 'desc'], []];
+        yield 'list of sorts' => [[['loggedAt' => 'desc']], []];
+    }
+
+    public function testFindByClassStillSendsTheSortOfTheCallerAsItIs(): void
+    {
+        $sort = ['user.username.keyword' => 'asc'];
+
+        $elasticsearchService = $this->createMock(ElasticsearchServiceInterface::class);
+        $elasticsearchService->expects(self::once())
+            ->method('getCollection')
+            ->with('dummy_product_activity_log', ActivityLog::class, ['sort' => $sort], 20, 0)
+            ->willReturn([]);
+
+        $storage = new ElasticsearchActivityLogStorage($elasticsearchService, new ElasticsearchContextFactory());
+
+        self::assertSame([], $storage->findByClass(DummyProduct::class, $sort));
+    }
+
+    /**
+     * @dataProvider provideErrorsOfAServerThatDoesNotPermitTheExactChecks
+     */
+    public function testFindByFilterStopsWithInstructionsWhenTheServerDoesNotPermitTheExactCheck(string $error): void
+    {
+        $serverError = new ClientResponseException($error, 400);
+
+        $elasticsearchService = $this->createMock(ElasticsearchServiceInterface::class);
+        $elasticsearchService->method('getCollection')->willThrowException($serverError);
+
+        $storage = new ElasticsearchActivityLogStorage($elasticsearchService, new ElasticsearchContextFactory());
+
+        try {
+            $storage->findByFilter(DummyProduct::class, new ActivityLogFilter(user: ['username' => 'ana']));
+            self::fail('The read must stop.');
+        } catch (FilterNotSupportedException $exception) {
+            self::assertStringContainsString('search.allow_expensive_queries', $exception->getMessage());
+            self::assertStringContainsString('date range', $exception->getMessage());
+            self::assertSame($serverError, $exception->getPrevious());
+        }
+    }
+
+    /**
+     * @dataProvider provideErrorsOfAServerThatDoesNotPermitTheExactChecks
+     */
+    public function testCountByFilterStopsWithInstructionsWhenTheServerDoesNotPermitTheExactCheck(string $error): void
+    {
+        $serverError = new ClientResponseException($error, 400);
+
+        $elasticsearchService = $this->createMock(CountingElasticsearchService::class);
+        $elasticsearchService->method('countCollection')->willThrowException($serverError);
+
+        $storage = new ElasticsearchActivityLogStorage($elasticsearchService, new ElasticsearchContextFactory());
+
+        try {
+            $storage->countByFilter(DummyProduct::class, new ActivityLogFilter(action: 'Edited'));
+            self::fail('The count must stop.');
+        } catch (FilterNotSupportedException $exception) {
+            self::assertStringContainsString('search.allow_expensive_queries', $exception->getMessage());
+            self::assertSame($serverError, $exception->getPrevious());
+        }
+    }
+
+    /**
+     * The error texts of Elasticsearch 8.17 and 9.0.
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function provideErrorsOfAServerThatDoesNotPermitTheExactChecks(): iterable
+    {
+        yield 'search.allow_expensive_queries: false' => ['400 Bad Request: {"error":{"root_cause":[{"type":"exception","reason":"queries cannot be executed against runtime fields while [search.allow_expensive_queries] is set to [false]."}],"type":"search_phase_execution_exception","reason":"all shards failed"},"status":400}'];
+        yield 'script.allowed_types: none' => ['400 Bad Request: {"error":{"root_cause":[{"type":"illegal_argument_exception","reason":"cannot execute [inline] scripts"}],"type":"search_phase_execution_exception","reason":"all shards failed"},"status":400}'];
+        yield 'script.allowed_contexts: score' => ['400 Bad Request: {"error":{"root_cause":[{"type":"illegal_argument_exception","reason":"cannot execute scripts using [keyword_field] context"}],"type":"search_phase_execution_exception","reason":"all shards failed"},"status":400}'];
+    }
+
+    public function testOtherErrorsOfTheServerGoToTheCallerOfTheFilterMethods(): void
+    {
+        $serverError = new ClientResponseException('404 Not Found: {"error":{"root_cause":[{"type":"index_not_found_exception","reason":"no such index [dummy_product_activity_log]"}]},"status":404}', 404);
+
+        $elasticsearchService = $this->createMock(CountingElasticsearchService::class);
+        $elasticsearchService->method('getCollection')->willThrowException($serverError);
+        $elasticsearchService->method('countCollection')->willThrowException($serverError);
+
+        $storage = new ElasticsearchActivityLogStorage($elasticsearchService, new ElasticsearchContextFactory());
+
+        foreach (['findByFilter', 'countByFilter'] as $method) {
+            try {
+                $storage->{$method}(DummyProduct::class, new ActivityLogFilter(action: 'Edited'));
+                self::fail('The error of the server must go to the caller.');
+            } catch (ClientResponseException $exception) {
+                self::assertSame($serverError, $exception, $method);
+            }
+        }
     }
 
     public function testCountByFilterCountsInTheActivityLogIndexOfTheClass(): void
