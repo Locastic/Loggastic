@@ -9,6 +9,7 @@ use Doctrine\DBAL\Types\Types;
 use Locastic\Loggastic\Bridge\Doctrine\Storage\DoctrineActivityLogStorage;
 use Locastic\Loggastic\Bridge\Doctrine\Storage\DoctrineCurrentDataTrackerStorage;
 use Locastic\Loggastic\Bridge\Doctrine\Storage\DoctrineStorageInitializer;
+use Locastic\Loggastic\Exception\InvalidActivityLogFilterException;
 use Locastic\Loggastic\Exception\OutdatedStorageSchemaException;
 use Locastic\Loggastic\Model\Input\ActivityLogInput;
 use Locastic\Loggastic\Model\Input\CurrentDataTrackerInput;
@@ -181,6 +182,47 @@ class DoctrineStorageTest extends TestCase
 
         $unknownSortField = $this->activityLogStorage->findByClass('Some\Class', ['nonexistent' => 'desc']);
         self::assertCount(4, $unknownSortField);
+    }
+
+    /**
+     * The read by filter stops for a negative limit. The two older reads are released,
+     * so they send the limit of the caller to the database as it is. SQLite then
+     * returns all logs.
+     */
+    public function testTheOlderReadsDoNotStopForANegativeLimit(): void
+    {
+        $this->activityLogStorage->save($this->createActivityLogInput('1', 'Created', new \DateTime('2026-01-01 10:00:00')), 'Some\Class');
+        $this->activityLogStorage->save($this->createActivityLogInput('1', 'Edited', new \DateTime('2026-01-02 10:00:00')), 'Some\Class');
+        $this->activityLogStorage->save($this->createActivityLogInput('2', 'Created', new \DateTime('2026-01-03 10:00:00')), 'Some\Class');
+
+        self::assertCount(3, $this->activityLogStorage->findByClass('Some\Class', [], -1));
+        self::assertCount(2, $this->activityLogStorage->findByClassAndObjectId('Some\Class', '1', [], -1));
+    }
+
+    /**
+     * The two older reads send a negative offset to DBAL as it is. DBAL can
+     * refuse it with an error of its own. The storage adds no error.
+     */
+    public function testTheOlderReadsAddNoErrorOfTheStorageForANegativeOffset(): void
+    {
+        $this->activityLogStorage->save($this->createActivityLogInput('1', 'Created', new \DateTime('2026-01-01 10:00:00')), 'Some\Class');
+
+        $reads = [
+            fn (): array => $this->activityLogStorage->findByClass('Some\Class', [], 20, -1),
+            fn (): array => $this->activityLogStorage->findByClassAndObjectId('Some\Class', '1', [], 20, -1),
+        ];
+
+        foreach ($reads as $read) {
+            $error = null;
+
+            try {
+                $read();
+            } catch (\Throwable $error) {
+                // the error of DBAL, which depends on the DBAL version
+            }
+
+            self::assertNotInstanceOf(InvalidActivityLogFilterException::class, $error);
+        }
     }
 
     public function testRecreateActivityLogStorageOnlyClearsGivenClass(): void

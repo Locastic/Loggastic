@@ -9,7 +9,7 @@ use Symfony\Component\Serializer\Normalizer\AbstractNormalizer;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 
-final class ElasticsearchService implements ElasticsearchServiceInterface
+final class ElasticsearchService implements ElasticsearchServiceInterface, ElasticsearchCountServiceInterface
 {
     use NormalizationContextTrait;
 
@@ -128,10 +128,24 @@ final class ElasticsearchService implements ElasticsearchServiceInterface
         return $results;
     }
 
+    public function countCollection(string $index, array $body = []): int
+    {
+        // A search without hits gives the exact total and accepts the same body as getCollection().
+        $documents = $this->search([
+            'index' => $index,
+            'size' => 0,
+            'track_total_hits' => true,
+            'body' => $body,
+        ]);
+
+        return (int) $documents['hits']['total']['value'];
+    }
+
     /**
-     * Runs a search. If the server does not permit the exact checks of the
-     * search body (see ElasticsearchExactMatchQuery), runs the search again
-     * with no exact checks, so the read does not fail on such a server.
+     * Runs a search. If the server does not permit the optional exact checks of
+     * the search body (see ElasticsearchExactMatchQuery), runs the search again
+     * with no exact checks, so the read does not fail on such a server. A body
+     * with required exact checks is not sent again: its error goes to the caller.
      *
      * @param array<string, mixed> $request
      */
@@ -144,11 +158,11 @@ final class ElasticsearchService implements ElasticsearchServiceInterface
         } catch (ClientResponseException $exception) {
             $body = $request['body'] ?? [];
 
-            if (!ElasticsearchExactMatchQuery::hasExactChecks($body) || !ElasticsearchExactMatchQuery::isRejectedByServer($exception)) {
+            if (!ElasticsearchExactMatchQuery::hasOptionalExactChecks($body) || !ElasticsearchExactMatchQuery::isRejectedByServer($exception)) {
                 throw $exception;
             }
 
-            $request['body'] = ElasticsearchExactMatchQuery::removeExactChecks($body);
+            $request['body'] = ElasticsearchExactMatchQuery::removeOptionalExactChecks($body);
         }
 
         return $client->search($request);

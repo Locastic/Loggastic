@@ -68,7 +68,8 @@ final class ElasticsearchExactMatchQueryTest extends TestCase
 
     /**
      * A value with no words must find nothing. An option that keeps all
-     * documents for such a value lets the exact check read the complete index.
+     * documents for such a value lets the exact check read the complete index,
+     * and the search with no exact checks would return all documents.
      */
     public function testAValueWithNoWordsDoesNotReadAllDocuments(): void
     {
@@ -77,6 +78,60 @@ final class ElasticsearchExactMatchQueryTest extends TestCase
 
             self::assertSame(['query', 'fields', 'type', 'lenient'], array_keys($phraseQuery));
         }
+    }
+
+    public function testRequiredExactChecksHaveTheirOwnRuntimeFields(): void
+    {
+        $body = ElasticsearchExactMatchQuery::createBody(['objectId' => '15-b', 'user.username' => 'ana'], exactCheckRequired: true);
+
+        self::assertSame(['loggastic_required_0', 'loggastic_required_1'], array_keys($body['runtime_mappings']));
+        self::assertSame(
+            ElasticsearchExactMatchQuery::createBody(['objectId' => '15-b'])['runtime_mappings']['loggastic_exact_0'],
+            $body['runtime_mappings']['loggastic_required_0']
+        );
+        self::assertSame(['term' => ['loggastic_required_0' => '15-b']], $body['query']['bool']['filter'][1]);
+        self::assertSame(['term' => ['loggastic_required_1' => 'ana']], $body['query']['bool']['filter'][3]);
+    }
+
+    /**
+     * Elasticsearch decides if a value has words. For a value with no words,
+     * the phrase query then keeps all documents, and the exact check finds the
+     * value. This is safe only because a required exact check is never removed.
+     *
+     * @dataProvider provideValuesWithAndWithoutWords
+     */
+    public function testARequiredExactCheckAlsoFindsAValueWithNoWords(string $value): void
+    {
+        $body = ElasticsearchExactMatchQuery::createBody(['objectId' => $value], exactCheckRequired: true);
+
+        self::assertSame([
+            ['multi_match' => ['query' => $value, 'fields' => ['objectId'], 'type' => 'phrase', 'lenient' => true, 'zero_terms_query' => 'all']],
+            ['term' => ['loggastic_required_0' => $value]],
+        ], $body['query']['bool']['filter']);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function provideValuesWithAndWithoutWords(): iterable
+    {
+        yield 'empty string' => [''];
+        yield 'hyphens' => ['---'];
+        yield 'number sign that is not a digit' => ['²'];
+        yield 'value with words' => ['15-b'];
+    }
+
+    /**
+     * ElasticsearchService must not run a search with required exact checks
+     * again with no exact checks: the phrase queries alone would return the
+     * documents with all values for a value with no words.
+     */
+    public function testABodyWithRequiredExactChecksHasNoOptionalExactChecks(): void
+    {
+        $body = ElasticsearchExactMatchQuery::createBody(['objectId' => '---', 'action' => 'Edited'], exactCheckRequired: true);
+
+        self::assertFalse(ElasticsearchExactMatchQuery::hasOptionalExactChecks($body));
+        self::assertSame($body, ElasticsearchExactMatchQuery::removeOptionalExactChecks($body));
     }
 
     public function testAFieldInsideAnObjectGetsAPathForEachLevel(): void
@@ -122,27 +177,27 @@ final class ElasticsearchExactMatchQueryTest extends TestCase
         self::assertStringNotContainsString('objectId', $scriptText);
     }
 
-    public function testABodyOfThisClassHasExactChecks(): void
+    public function testABodyOfThisClassHasOptionalExactChecksByDefault(): void
     {
-        self::assertTrue(ElasticsearchExactMatchQuery::hasExactChecks(ElasticsearchExactMatchQuery::createBody(['objectId' => '15-b'])));
-        self::assertTrue(ElasticsearchExactMatchQuery::hasExactChecks(['sort' => []] + ElasticsearchExactMatchQuery::createBody(['objectId' => '15-b'])));
+        self::assertTrue(ElasticsearchExactMatchQuery::hasOptionalExactChecks(ElasticsearchExactMatchQuery::createBody(['objectId' => '15-b'])));
+        self::assertTrue(ElasticsearchExactMatchQuery::hasOptionalExactChecks(['sort' => []] + ElasticsearchExactMatchQuery::createBody(['objectId' => '15-b'])));
     }
 
     /**
-     * @dataProvider provideBodiesWithNoExactChecks
+     * @dataProvider provideBodiesWithNoOptionalExactChecks
      *
      * @param array<string, mixed> $body
      */
-    public function testOtherBodiesHaveNoExactChecks(array $body): void
+    public function testOtherBodiesHaveNoOptionalExactChecks(array $body): void
     {
-        self::assertFalse(ElasticsearchExactMatchQuery::hasExactChecks($body));
-        self::assertSame($body, ElasticsearchExactMatchQuery::removeExactChecks($body));
+        self::assertFalse(ElasticsearchExactMatchQuery::hasOptionalExactChecks($body));
+        self::assertSame($body, ElasticsearchExactMatchQuery::removeOptionalExactChecks($body));
     }
 
     /**
      * @return iterable<string, array{array<string, mixed>}>
      */
-    public static function provideBodiesWithNoExactChecks(): iterable
+    public static function provideBodiesWithNoOptionalExactChecks(): iterable
     {
         yield 'empty body' => [[]];
         yield 'sort only' => [['sort' => ['loggedAt' => 'desc']]];
@@ -153,7 +208,7 @@ final class ElasticsearchExactMatchQueryTest extends TestCase
         ]];
     }
 
-    public function testRemoveExactChecksKeepsThePhraseQueriesAndRemovesTheScript(): void
+    public function testRemoveOptionalExactChecksKeepsThePhraseQueriesAndRemovesTheScript(): void
     {
         $body = ['sort' => ['loggedAt' => 'desc']] + ElasticsearchExactMatchQuery::createBody(['objectId' => 15, 'user.username' => 'ana']);
 
@@ -167,10 +222,10 @@ final class ElasticsearchExactMatchQueryTest extends TestCase
                     ],
                 ],
             ],
-        ], ElasticsearchExactMatchQuery::removeExactChecks($body));
+        ], ElasticsearchExactMatchQuery::removeOptionalExactChecks($body));
     }
 
-    public function testRemoveExactChecksKeepsThePartsOfTheApplication(): void
+    public function testRemoveOptionalExactChecksKeepsThePartsOfTheApplication(): void
     {
         $body = ElasticsearchExactMatchQuery::createBody(['objectId' => '15-b']);
         $body['runtime_mappings']['day_of_week'] = ['type' => 'keyword', 'script' => ['source' => 'emit("monday")']];
@@ -188,7 +243,7 @@ final class ElasticsearchExactMatchQueryTest extends TestCase
                     ],
                 ],
             ],
-        ], ElasticsearchExactMatchQuery::removeExactChecks($body));
+        ], ElasticsearchExactMatchQuery::removeOptionalExactChecks($body));
     }
 
     /**
@@ -215,6 +270,35 @@ final class ElasticsearchExactMatchQueryTest extends TestCase
     {
         self::assertFalse(ElasticsearchExactMatchQuery::isRejectedByServer(new \RuntimeException('404 Not Found: {"error":{"root_cause":[{"type":"index_not_found_exception","reason":"no such index [product_activity_log]"}]},"status":404}')));
         self::assertFalse(ElasticsearchExactMatchQuery::isRejectedByServer(new \RuntimeException('400 Bad Request: {"error":{"root_cause":[{"type":"parsing_exception","reason":"[multi_match] malformed query"}]},"status":400}')));
+    }
+
+    /**
+     * A map has one value for each field. The list form is for callers that
+     * can have two values for one field: a document must have each of them.
+     */
+    public function testTheListFormKeepsTwoValuesOfOneField(): void
+    {
+        $body = ElasticsearchExactMatchQuery::createBodyForPairs([['user.tenant', 'acme'], ['user.tenant', 'other']], exactCheckRequired: true);
+
+        self::assertSame(['loggastic_required_0', 'loggastic_required_1'], array_keys($body['runtime_mappings']));
+        self::assertSame(['path' => ['user', 'tenant']], $body['runtime_mappings']['loggastic_required_1']['script']['params']);
+        self::assertSame(['term' => ['loggastic_required_0' => 'acme']], $body['query']['bool']['filter'][1]);
+        self::assertSame(['term' => ['loggastic_required_1' => 'other']], $body['query']['bool']['filter'][3]);
+    }
+
+    public function testTheListFormGivesTheSameBodyAsTheMapForm(): void
+    {
+        self::assertSame(
+            ElasticsearchExactMatchQuery::createBody(['objectId' => 15, 'user.username' => 'ana']),
+            ElasticsearchExactMatchQuery::createBodyForPairs([['objectId', 15], ['user.username', 'ana']])
+        );
+    }
+
+    public function testAnEmptyListIsRejected(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        ElasticsearchExactMatchQuery::createBodyForPairs([]);
     }
 
     public function testNoValuesAreRejected(): void
