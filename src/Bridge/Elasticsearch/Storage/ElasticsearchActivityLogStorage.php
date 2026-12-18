@@ -7,8 +7,22 @@ use Locastic\Loggastic\Bridge\Elasticsearch\Context\ElasticsearchContextFactoryI
 use Locastic\Loggastic\Bridge\Elasticsearch\ElasticsearchCountServiceInterface;
 use Locastic\Loggastic\Bridge\Elasticsearch\ElasticsearchServiceInterface;
 use Locastic\Loggastic\Bridge\Elasticsearch\Query\ElasticsearchExactMatchQuery;
+use Locastic\Loggastic\Bridge\Elasticsearch\Storage\Condition\ElasticsearchActionConditionApplier;
+use Locastic\Loggastic\Bridge\Elasticsearch\Storage\Condition\ElasticsearchConditionApplierInterface;
+use Locastic\Loggastic\Bridge\Elasticsearch\Storage\Condition\ElasticsearchFilterQuery;
+use Locastic\Loggastic\Bridge\Elasticsearch\Storage\Condition\ElasticsearchLoggedBeforeConditionApplier;
+use Locastic\Loggastic\Bridge\Elasticsearch\Storage\Condition\ElasticsearchLoggedFromConditionApplier;
+use Locastic\Loggastic\Bridge\Elasticsearch\Storage\Condition\ElasticsearchObjectIdConditionApplier;
+use Locastic\Loggastic\Bridge\Elasticsearch\Storage\Condition\ElasticsearchUserFieldConditionApplier;
 use Locastic\Loggastic\Exception\FilterNotSupportedException;
+use Locastic\Loggastic\Exception\InvalidActivityLogFilterException;
 use Locastic\Loggastic\Filter\ActivityLogFilter;
+use Locastic\Loggastic\Filter\Condition\ActionCondition;
+use Locastic\Loggastic\Filter\Condition\ActivityLogConditionInterface;
+use Locastic\Loggastic\Filter\Condition\LoggedBeforeCondition;
+use Locastic\Loggastic\Filter\Condition\LoggedFromCondition;
+use Locastic\Loggastic\Filter\Condition\ObjectIdCondition;
+use Locastic\Loggastic\Filter\Condition\UserFieldCondition;
 use Locastic\Loggastic\Model\Input\ActivityLogInputInterface;
 use Locastic\Loggastic\Model\Output\ActivityLog;
 use Locastic\Loggastic\Model\Output\ActivityLogInterface;
@@ -18,10 +32,24 @@ final class ElasticsearchActivityLogStorage implements FilterableActivityLogStor
 {
     private const FILTER_SORT_FIELDS = ['loggedAt', 'action', 'objectId'];
 
+    /**
+     * One applier for each condition class that this storage can apply.
+     *
+     * @var array<class-string<ActivityLogConditionInterface>, ElasticsearchConditionApplierInterface>
+     */
+    private readonly array $conditionAppliers;
+
     public function __construct(
         private readonly ElasticsearchServiceInterface $elasticsearchService,
         private readonly ElasticsearchContextFactoryInterface $elasticsearchContextFactory,
     ) {
+        $this->conditionAppliers = [
+            ObjectIdCondition::class => new ElasticsearchObjectIdConditionApplier(),
+            ActionCondition::class => new ElasticsearchActionConditionApplier(),
+            UserFieldCondition::class => new ElasticsearchUserFieldConditionApplier(),
+            LoggedFromCondition::class => new ElasticsearchLoggedFromConditionApplier(),
+            LoggedBeforeCondition::class => new ElasticsearchLoggedBeforeConditionApplier(),
+        ];
     }
 
     public function save(ActivityLogInputInterface $activityLog, string $className): void
@@ -99,13 +127,22 @@ final class ElasticsearchActivityLogStorage implements FilterableActivityLogStor
      *
      * @return array<int, ActivityLogInterface>
      *
-     * @throws FilterNotSupportedException when the server does not permit the exact check of the object ID, action and user conditions
+     * @throws FilterNotSupportedException when the filter has a condition that this storage cannot apply, or when the server does not permit the exact check of the object ID, action and user conditions
      */
     public function findByFilter(string $className, ActivityLogFilter $filter, array $sort = [], int $limit = 20, int $offset = 0): array
     {
+        // the server answers a negative number with an error that does not name the argument
+        if ($limit < 0) {
+            throw InvalidActivityLogFilterException::negativeNumber('limit', $limit);
+        }
+
+        if ($offset < 0) {
+            throw InvalidActivityLogFilterException::negativeNumber('offset', $offset);
+        }
+
         $elasticContext = $this->elasticsearchContextFactory->create($className);
 
-        $body = ElasticsearchActivityLogFilterQueryBuilder::build($filter);
+        $body = $this->createFilterBody($filter);
         $body['sort'] = self::createFilterSort($sort);
 
         try {
@@ -122,7 +159,7 @@ final class ElasticsearchActivityLogStorage implements FilterableActivityLogStor
     }
 
     /**
-     * @throws FilterNotSupportedException when the Elasticsearch service cannot count, or when the server does not permit the exact check of the object ID, action and user conditions
+     * @throws FilterNotSupportedException when the Elasticsearch service cannot count, when the filter has a condition that this storage cannot apply, or when the server does not permit the exact check of the object ID, action and user conditions
      */
     public function countByFilter(string $className, ActivityLogFilter $filter): int
     {
@@ -135,11 +172,32 @@ final class ElasticsearchActivityLogStorage implements FilterableActivityLogStor
         try {
             return $this->elasticsearchService->countCollection(
                 $elasticContext->getActivityLogIndex(),
-                ElasticsearchActivityLogFilterQueryBuilder::build($filter)
+                $this->createFilterBody($filter)
             );
         } catch (ClientResponseException $exception) {
             throw self::convertFilterError($exception);
         }
+    }
+
+    /**
+     * Each condition of the filter adds one check through ElasticsearchFilterQuery,
+     * which can only make the result smaller. The search body is built one time
+     * from all checks.
+     *
+     * @return array<string, mixed> search body without sort; an empty array when the filter has no conditions
+     *
+     * @throws FilterNotSupportedException when the filter has a condition that this storage cannot apply
+     */
+    private function createFilterBody(ActivityLogFilter $filter): array
+    {
+        $query = new ElasticsearchFilterQuery();
+
+        foreach ($filter->getConditions() as $condition) {
+            $applier = $this->conditionAppliers[$condition::class] ?? throw FilterNotSupportedException::forCondition($this, $condition);
+            $applier->apply($condition, $query);
+        }
+
+        return $query->getBody();
     }
 
     /**

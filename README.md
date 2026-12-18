@@ -377,13 +377,23 @@ $total = $activityLogProvider->countActivityLogsByFilter(BlogPost::class, $filte
 
 All arguments of `ActivityLogFilter` are optional. A log must match all the conditions that you give:
 
-| Argument | Finds |
-|---|---|
-| `objectId` | The logs of one object |
-| `action` | The logs with one action: `Created`, `Edited`, `Deleted` or a custom action name |
-| `user` | The logs of one user. Give a field of the saved user data and its value, for example `['username' => 'admin']` or `['id' => 5]`. See [Saving the logged-in user](#saving-the-logged-in-user) |
-| `loggedFrom` | The logs from this time or later |
-| `loggedBefore` | The logs earlier than this time |
+| Argument | Finds | Condition class |
+|---|---|---|
+| `objectId` | The logs of one object | `ObjectIdCondition` |
+| `action` | The logs with one action: `Created`, `Edited`, `Deleted` or a custom action name | `ActionCondition` |
+| `user` | The logs of one user. Give a field of the saved user data and its value, for example `['username' => 'admin']` or `['id' => 5]`. See [Saving the logged-in user](#saving-the-logged-in-user) | `UserFieldCondition`, one for each field |
+| `loggedFrom` | The logs from this time or later | `LoggedFromCondition` |
+| `loggedBefore` | The logs earlier than this time | `LoggedBeforeCondition` |
+
+Each argument that you give becomes one condition object of the namespace `Locastic\Loggastic\Filter\Condition`. The `user` argument gives one object for each field. To add a condition to a filter that you got, use `with()`. It returns a new filter. For example, a decorator of the provider limits each read to the tenant of the user:
+
+```php
+use Locastic\Loggastic\Filter\Condition\UserFieldCondition;
+
+$filter = $filter->with(new UserFieldCondition('tenant', 'acme'));
+```
+
+A filter can only get more conditions. `with()` does not replace a condition: with two conditions on the same field, a log must match both.
 
 `countActivityLogsByFilter()` returns the number of all logs that match the filter, so you can show the number of pages. An empty filter, `new ActivityLogFilter()`, counts all logs of the class.
 
@@ -600,7 +610,9 @@ services:
 
 The loggers, message handlers, data providers and console commands will use your implementations without any further changes.
 
-To read logs by filter from your storage (see [Filter and count activity logs](#filter-and-count-activity-logs)), implement `Locastic\Loggastic\Storage\FilterableActivityLogStorageInterface` in your activity log storage. It extends `ActivityLogStorageInterface` with the `findByFilter()` and `countByFilter()` methods. Without it, the filter methods of the provider throw `Locastic\Loggastic\Exception\FilterNotSupportedException`. Apply each condition that the filter has, or throw `FilterNotSupportedException`. Do not ignore a condition, because the result then has logs that the caller did not ask for.
+To read logs by filter from your storage (see [Filter and count activity logs](#filter-and-count-activity-logs)), implement `Locastic\Loggastic\Storage\FilterableActivityLogStorageInterface` in your activity log storage. It extends `ActivityLogStorageInterface` with the `findByFilter()` and `countByFilter()` methods. Without it, the filter methods of the provider throw `Locastic\Loggastic\Exception\FilterNotSupportedException`. `ActivityLogFilter::getConditions()` returns the condition objects of the filter. Apply each one, or throw `FilterNotSupportedException`, also for a condition class that your storage does not know. Do not ignore a condition, because the result then has logs that the caller did not ask for.
+
+Your storage can also apply conditions of your application. Write a class that implements `Locastic\Loggastic\Filter\Condition\ActivityLogConditionInterface`, and add its object to a filter with `with()`. The built-in storages apply only the condition classes of the bundle. They stop a read that has another condition class with `FilterNotSupportedException`.
 
 ## Console commands
 

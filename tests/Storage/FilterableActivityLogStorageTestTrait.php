@@ -4,7 +4,14 @@ declare(strict_types=1);
 
 namespace Locastic\Loggastic\Tests\Storage;
 
+use Locastic\Loggastic\Exception\FilterNotSupportedException;
+use Locastic\Loggastic\Exception\InvalidActivityLogFilterException;
 use Locastic\Loggastic\Filter\ActivityLogFilter;
+use Locastic\Loggastic\Filter\Condition\ActionCondition;
+use Locastic\Loggastic\Filter\Condition\LoggedBeforeCondition;
+use Locastic\Loggastic\Filter\Condition\LoggedFromCondition;
+use Locastic\Loggastic\Filter\Condition\ObjectIdCondition;
+use Locastic\Loggastic\Filter\Condition\UserFieldCondition;
 use Locastic\Loggastic\Model\Input\ActivityLogInput;
 use Locastic\Loggastic\Model\Output\ActivityLogInterface;
 use Locastic\Loggastic\Storage\FilterableActivityLogStorageInterface;
@@ -319,6 +326,101 @@ trait FilterableActivityLogStorageTestTrait
 
         // the count is the number of all matching logs, not the size of one page
         self::assertSame(3, $this->storage->countByFilter(self::LOGGED_CLASS, $filter));
+    }
+
+    public function testAnAddedConditionNarrowsTheResult(): void
+    {
+        $filter = (new ActivityLogFilter(objectId: '15'))->with(new ActionCondition('Edited'));
+
+        self::assertSame(['Edited'], $this->findActions($filter));
+        self::assertSame(1, $this->storage->countByFilter(self::LOGGED_CLASS, $filter));
+    }
+
+    /**
+     * A second condition on the same field does not replace the first one. A
+     * caller thus cannot remove a condition that a decorator of the provider
+     * added, for example the tenant of the user.
+     */
+    public function testTwoConditionsOnTheSameFieldMustBothMatch(): void
+    {
+        $sameValue = (new ActivityLogFilter(action: 'Edited'))->with(new ActionCondition('Edited'));
+
+        self::assertSame(['Edited', 'Edited'], $this->findActions($sameValue));
+        self::assertSame(2, $this->storage->countByFilter(self::LOGGED_CLASS, $sameValue));
+
+        // no log has two different values in one field
+        $filters = [
+            'action' => (new ActivityLogFilter(action: 'Edited'))->with(new ActionCondition('Deleted')),
+            'object ID' => (new ActivityLogFilter(objectId: '15'))->with(new ObjectIdCondition('16')),
+            'user' => (new ActivityLogFilter(user: ['username' => 'ana']))->with(new UserFieldCondition('username', 'marko')),
+        ];
+
+        foreach ($filters as $field => $filter) {
+            self::assertSame([], $this->findActions($filter), $field);
+            self::assertSame(0, $this->storage->countByFilter(self::LOGGED_CLASS, $filter), $field);
+        }
+    }
+
+    public function testTwoDateBoundsOfTheSameKindMustBothMatch(): void
+    {
+        $early = new \DateTimeImmutable('2026-07-03 11:00:00', new \DateTimeZone('UTC'));
+        $late = new \DateTimeImmutable('2026-07-05 08:00:00', new \DateTimeZone('UTC'));
+
+        $from = (new ActivityLogFilter(loggedFrom: $early))->with(new LoggedFromCondition($late));
+        $before = (new ActivityLogFilter(loggedBefore: $late))->with(new LoggedBeforeCondition($early));
+
+        self::assertSame(['created', 'Deleted'], $this->findActions($from));
+        self::assertSame(2, $this->storage->countByFilter(self::LOGGED_CLASS, $from));
+        self::assertSame(['Created'], $this->findActions($before));
+        self::assertSame(1, $this->storage->countByFilter(self::LOGGED_CLASS, $before));
+    }
+
+    /**
+     * A storage never ignores a condition: the result would have logs that the
+     * caller did not ask for.
+     */
+    public function testAReadWithAConditionThatTheStorageDoesNotKnowStops(): void
+    {
+        $filter = (new ActivityLogFilter(objectId: '15'))->with(new UnknownCondition());
+
+        $this->expectException(FilterNotSupportedException::class);
+        $this->expectExceptionMessage('cannot apply the filter condition "'.UnknownCondition::class.'"');
+
+        $this->storage->findByFilter(self::LOGGED_CLASS, $filter);
+    }
+
+    public function testACountWithAConditionThatTheStorageDoesNotKnowStops(): void
+    {
+        $filter = (new ActivityLogFilter())->with(new UnknownCondition());
+
+        $this->expectException(FilterNotSupportedException::class);
+        $this->expectExceptionMessage('cannot apply the filter condition "'.UnknownCondition::class.'"');
+
+        $this->storage->countByFilter(self::LOGGED_CLASS, $filter);
+    }
+
+    /**
+     * Each storage treats a negative number in its own way: an error of the
+     * server, all logs, or one log less. So the storage itself stops the read,
+     * also for a caller that does not use the provider of the bundle.
+     *
+     * @dataProvider provideNegativeLimitsAndOffsets
+     */
+    public function testAReadWithANegativeLimitOrOffsetStops(int $limit, int $offset, string $expectedMessage): void
+    {
+        $this->expectException(InvalidActivityLogFilterException::class);
+        $this->expectExceptionMessage($expectedMessage);
+
+        $this->storage->findByFilter(self::LOGGED_CLASS, new ActivityLogFilter(), [], $limit, $offset);
+    }
+
+    /**
+     * @return iterable<string, array{int, int, string}>
+     */
+    public static function provideNegativeLimitsAndOffsets(): iterable
+    {
+        yield 'limit' => [-1, 0, 'The limit of a read by filter must be 0 or more, got -1.'];
+        yield 'offset' => [20, -5, 'The offset of a read by filter must be 0 or more, got -5.'];
     }
 
     /**

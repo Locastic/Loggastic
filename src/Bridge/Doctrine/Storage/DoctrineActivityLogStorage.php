@@ -4,14 +4,25 @@ namespace Locastic\Loggastic\Bridge\Doctrine\Storage;
 
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\InvalidFieldNameException;
-use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
-use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
-use Doctrine\DBAL\Platforms\SQLitePlatform;
 use Doctrine\DBAL\Query\QueryBuilder;
 use Doctrine\DBAL\Types\Types;
+use Locastic\Loggastic\Bridge\Doctrine\Storage\Condition\DoctrineActionConditionApplier;
+use Locastic\Loggastic\Bridge\Doctrine\Storage\Condition\DoctrineConditionApplierInterface;
+use Locastic\Loggastic\Bridge\Doctrine\Storage\Condition\DoctrineFilterQuery;
+use Locastic\Loggastic\Bridge\Doctrine\Storage\Condition\DoctrineLoggedBeforeConditionApplier;
+use Locastic\Loggastic\Bridge\Doctrine\Storage\Condition\DoctrineLoggedFromConditionApplier;
+use Locastic\Loggastic\Bridge\Doctrine\Storage\Condition\DoctrineObjectIdConditionApplier;
+use Locastic\Loggastic\Bridge\Doctrine\Storage\Condition\DoctrineUserFieldConditionApplier;
 use Locastic\Loggastic\Exception\FilterNotSupportedException;
+use Locastic\Loggastic\Exception\InvalidActivityLogFilterException;
 use Locastic\Loggastic\Exception\OutdatedStorageSchemaException;
 use Locastic\Loggastic\Filter\ActivityLogFilter;
+use Locastic\Loggastic\Filter\Condition\ActionCondition;
+use Locastic\Loggastic\Filter\Condition\ActivityLogConditionInterface;
+use Locastic\Loggastic\Filter\Condition\LoggedBeforeCondition;
+use Locastic\Loggastic\Filter\Condition\LoggedFromCondition;
+use Locastic\Loggastic\Filter\Condition\ObjectIdCondition;
+use Locastic\Loggastic\Filter\Condition\UserFieldCondition;
 use Locastic\Loggastic\Model\ContextAwareLogInterface;
 use Locastic\Loggastic\Model\Input\ActivityLogInputInterface;
 use Locastic\Loggastic\Model\Output\ActivityLog;
@@ -30,10 +41,24 @@ final class DoctrineActivityLogStorage implements FilterableActivityLogStorageIn
 
     private const SORTABLE_FIELDS = ['loggedAt' => 'logged_at', 'action' => 'action', 'objectId' => 'object_id'];
 
+    /**
+     * One applier for each condition class that this storage can apply.
+     *
+     * @var array<class-string<ActivityLogConditionInterface>, DoctrineConditionApplierInterface>
+     */
+    private readonly array $conditionAppliers;
+
     public function __construct(
         private readonly Connection $connection,
         private readonly string $table = self::DEFAULT_TABLE,
     ) {
+        $this->conditionAppliers = [
+            ObjectIdCondition::class => new DoctrineObjectIdConditionApplier(),
+            ActionCondition::class => new DoctrineActionConditionApplier(),
+            UserFieldCondition::class => new DoctrineUserFieldConditionApplier(),
+            LoggedFromCondition::class => new DoctrineLoggedFromConditionApplier(),
+            LoggedBeforeCondition::class => new DoctrineLoggedBeforeConditionApplier(),
+        ];
     }
 
     public function save(ActivityLogInputInterface $activityLog, string $className): void
@@ -73,7 +98,7 @@ final class DoctrineActivityLogStorage implements FilterableActivityLogStorageIn
      */
     public function findByClass(string $className, array $sort = [], int $limit = 20, int $offset = 0): array
     {
-        return $this->findByFilter($className, new ActivityLogFilter(), $sort, $limit, $offset);
+        return $this->find($className, new ActivityLogFilter(), $sort, $limit, $offset);
     }
 
     /**
@@ -83,7 +108,7 @@ final class DoctrineActivityLogStorage implements FilterableActivityLogStorageIn
      */
     public function findByClassAndObjectId(string $className, mixed $objectId, array $sort = [], int $limit = 20, int $offset = 0): array
     {
-        return $this->findByFilter($className, new ActivityLogFilter(objectId: null === $objectId ? null : (string) $objectId), $sort, $limit, $offset);
+        return $this->find($className, new ActivityLogFilter(objectId: null === $objectId ? null : (string) $objectId), $sort, $limit, $offset);
     }
 
     /**
@@ -98,6 +123,36 @@ final class DoctrineActivityLogStorage implements FilterableActivityLogStorageIn
      * @return array<int, ActivityLogInterface>
      */
     public function findByFilter(string $className, ActivityLogFilter $filter, array $sort = [], int $limit = 20, int $offset = 0): array
+    {
+        // each database platform treats a negative number in its own way: an error, or all logs
+        if ($limit < 0) {
+            throw InvalidActivityLogFilterException::negativeNumber('limit', $limit);
+        }
+
+        if ($offset < 0) {
+            throw InvalidActivityLogFilterException::negativeNumber('offset', $offset);
+        }
+
+        return $this->find($className, $filter, $sort, $limit, $offset);
+    }
+
+    public function countByFilter(string $className, ActivityLogFilter $filter): int
+    {
+        return (int) $this->createFilterQueryBuilder($className, $filter)
+            ->select('COUNT(*)')
+            ->executeQuery()
+            ->fetchOne();
+    }
+
+    /**
+     * The read of findByFilter() and of the two older reads. The older reads keep the limit
+     * and the offset of the caller as they are.
+     *
+     * @param array<string, string> $sort
+     *
+     * @return array<int, ActivityLogInterface>
+     */
+    private function find(string $className, ActivityLogFilter $filter, array $sort, int $limit, int $offset): array
     {
         $queryBuilder = $this->createFilterQueryBuilder($className, $filter)
             ->select('*')
@@ -121,14 +176,12 @@ final class DoctrineActivityLogStorage implements FilterableActivityLogStorageIn
         return array_map($this->hydrate(...), $queryBuilder->executeQuery()->fetchAllAssociative());
     }
 
-    public function countByFilter(string $className, ActivityLogFilter $filter): int
-    {
-        return (int) $this->createFilterQueryBuilder($className, $filter)
-            ->select('COUNT(*)')
-            ->executeQuery()
-            ->fetchOne();
-    }
-
+    /**
+     * The class condition comes first. Each condition of the filter then adds one check
+     * through DoctrineFilterQuery, which can only make the result smaller.
+     *
+     * @throws FilterNotSupportedException when the filter has a condition that this storage cannot apply
+     */
     private function createFilterQueryBuilder(string $className, ActivityLogFilter $filter): QueryBuilder
     {
         $queryBuilder = $this->connection->createQueryBuilder()
@@ -136,100 +189,14 @@ final class DoctrineActivityLogStorage implements FilterableActivityLogStorageIn
             ->where('object_class = :objectClass')
             ->setParameter('objectClass', $className);
 
-        if (null !== $filter->getObjectId()) {
-            $queryBuilder->andWhere('object_id = :objectId')->setParameter('objectId', $filter->getObjectId());
-        }
+        $query = new DoctrineFilterQuery($queryBuilder, $this->connection);
 
-        if (null !== $filter->getAction()) {
-            $queryBuilder->andWhere('action = :action')->setParameter('action', $filter->getAction());
-        }
-
-        $userCondition = 0;
-        foreach ($filter->getUser() as $field => $value) {
-            // each named parameter is used one time, so the SQL does not depend on how DBAL or a driver handles a repeated name
-            $fieldParameter = 'userField'.$userCondition;
-            $typeFieldParameter = 'userTypeField'.$userCondition;
-            $valueParameter = 'userValue'.$userCondition++;
-
-            $queryBuilder
-                ->andWhere($this->getUserConditionSql(':'.$fieldParameter, ':'.$typeFieldParameter, ':'.$valueParameter, $value))
-                ->setParameter($fieldParameter, $this->getUserFieldReference($field))
-                ->setParameter($typeFieldParameter, $this->getUserFieldReference($field))
-                ->setParameter($valueParameter, $value);
-        }
-
-        // logged_at holds UTC times with a precision of one second
-        if (null !== $filter->getLoggedFrom()) {
-            $queryBuilder
-                ->andWhere('logged_at >= :loggedFrom')
-                ->setParameter('loggedFrom', $filter->getLoggedFrom()->setTimezone(new \DateTimeZone('UTC')), Types::DATETIME_IMMUTABLE);
-        }
-
-        if (null !== $filter->getLoggedBefore()) {
-            $queryBuilder
-                ->andWhere('logged_at < :loggedBefore')
-                ->setParameter('loggedBefore', $filter->getLoggedBefore()->setTimezone(new \DateTimeZone('UTC')), Types::DATETIME_IMMUTABLE);
+        foreach ($filter->getConditions() as $condition) {
+            $applier = $this->conditionAppliers[$condition::class] ?? throw FilterNotSupportedException::forCondition($this, $condition);
+            $applier->apply($condition, $query);
         }
 
         return $queryBuilder;
-    }
-
-    /**
-     * SQL that is true when one field of the user_data JSON column has the value, saved as
-     * text or as a whole number. The other storages compare the same two types.
-     *
-     * The first part compares the text form of the saved value. Each database platform has
-     * its own JSON functions, and SQL has no common syntax for them. The second part checks
-     * the JSON type, because the text form alone also matches other types: "true" matches
-     * the boolean true, "null" matches a JSON null, and "5.5" matches a decimal number.
-     *
-     * The two parts are one CASE expression, and not two conditions, for two reasons. The
-     * type check runs only for the rows that have the value. And the query planner sees one
-     * condition: with two conditions, PostgreSQL expects fewer rows and then reads and sorts
-     * all logs of the class for each page.
-     */
-    private function getUserConditionSql(string $fieldPlaceholder, string $typeFieldPlaceholder, string $valuePlaceholder, string $value): string
-    {
-        $platform = $this->connection->getDatabasePlatform();
-
-        [$textSql, $typeSql, $false] = match (true) {
-            $platform instanceof SQLitePlatform => [
-                sprintf('CAST(json_extract(user_data, %s) AS TEXT)', $fieldPlaceholder),
-                sprintf("json_type(user_data, %s) IN ('text', 'integer')", $typeFieldPlaceholder),
-                '0',
-            ],
-            $platform instanceof AbstractMySQLPlatform => [
-                sprintf('JSON_UNQUOTE(JSON_EXTRACT(user_data, %s))', $fieldPlaceholder),
-                sprintf("JSON_TYPE(JSON_EXTRACT(user_data, %s)) IN ('STRING', 'INTEGER', 'UNSIGNED INTEGER')", $typeFieldPlaceholder),
-                '0',
-            ],
-            $platform instanceof PostgreSQLPlatform => [
-                sprintf('json_extract_path_text(CAST(user_data AS JSON), %s)', $fieldPlaceholder),
-                // PostgreSQL has one type for all numbers. A number that has the text of a whole number is a whole number.
-                sprintf(
-                    1 === preg_match('/^-?[0-9]+$/D', $value) ? "json_typeof(json_extract_path(CAST(user_data AS JSON), %s)) IN ('string', 'number')" : "json_typeof(json_extract_path(CAST(user_data AS JSON), %s)) = 'string'",
-                    $typeFieldPlaceholder
-                ),
-                'false',
-            ],
-            default => throw new FilterNotSupportedException(sprintf('The Doctrine storage cannot filter activity logs by user on the database platform "%s". The user filter works on SQLite, MySQL, MariaDB and PostgreSQL.', get_debug_type($platform))),
-        };
-
-        return sprintf('CASE WHEN %s = %s THEN %s ELSE %s END', $textSql, $valuePlaceholder, $typeSql, $false);
-    }
-
-    /**
-     * The value for the field placeholders of getUserConditionSql(): a JSON path on SQLite, MySQL
-     * and MariaDB, the field name on PostgreSQL. The filter allows only letters, digits,
-     * "_" and "-" in a field name, so the quoted path needs no escaping.
-     */
-    private function getUserFieldReference(string $field): string
-    {
-        if ($this->connection->getDatabasePlatform() instanceof PostgreSQLPlatform) {
-            return $field;
-        }
-
-        return '$."'.$field.'"';
     }
 
     /**

@@ -7,6 +7,12 @@ namespace Locastic\Loggastic\Tests\UnitTests\Filter;
 use Locastic\Loggastic\Exception\InvalidActivityLogFilterException;
 use Locastic\Loggastic\Exception\LoggasticException;
 use Locastic\Loggastic\Filter\ActivityLogFilter;
+use Locastic\Loggastic\Filter\Condition\ActionCondition;
+use Locastic\Loggastic\Filter\Condition\ActivityLogConditionInterface;
+use Locastic\Loggastic\Filter\Condition\LoggedBeforeCondition;
+use Locastic\Loggastic\Filter\Condition\LoggedFromCondition;
+use Locastic\Loggastic\Filter\Condition\ObjectIdCondition;
+use Locastic\Loggastic\Filter\Condition\UserFieldCondition;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -16,16 +22,10 @@ final class ActivityLogFilterTest extends TestCase
 {
     public function testAFilterWithoutArgumentsHasNoConditions(): void
     {
-        $filter = new ActivityLogFilter();
-
-        self::assertNull($filter->getObjectId());
-        self::assertNull($filter->getAction());
-        self::assertSame([], $filter->getUser());
-        self::assertNull($filter->getLoggedFrom());
-        self::assertNull($filter->getLoggedBefore());
+        self::assertSame([], (new ActivityLogFilter())->getConditions());
     }
 
-    public function testItKeepsTheGivenConditions(): void
+    public function testEachArgumentBecomesOneCondition(): void
     {
         $from = new \DateTimeImmutable('2026-07-03 00:00:00', new \DateTimeZone('UTC'));
         $before = new \DateTimeImmutable('2026-07-04 00:00:00', new \DateTimeZone('UTC'));
@@ -38,22 +38,32 @@ final class ActivityLogFilterTest extends TestCase
             loggedBefore: $before,
         );
 
-        self::assertSame('15', $filter->getObjectId());
-        self::assertSame('Edited', $filter->getAction());
-        self::assertSame(['username' => 'ana'], $filter->getUser());
-        self::assertEquals($from, $filter->getLoggedFrom());
-        self::assertEquals($before, $filter->getLoggedBefore());
+        self::assertEquals([
+            new ObjectIdCondition('15'),
+            new ActionCondition('Edited'),
+            new UserFieldCondition('username', 'ana'),
+            new LoggedFromCondition($from),
+            new LoggedBeforeCondition($before),
+        ], $filter->getConditions());
     }
 
-    public function testObjectIdAndUserValuesAreKeptAsStrings(): void
+    public function testEachUserFieldBecomesOneCondition(): void
     {
-        $filter = new ActivityLogFilter(objectId: 15, user: ['id' => 5, 'username' => 'ana']);
+        $filter = new ActivityLogFilter(user: ['id' => 5, 'username' => 'ana']);
 
-        self::assertSame('15', $filter->getObjectId());
-        self::assertSame(['id' => '5', 'username' => 'ana'], $filter->getUser());
+        self::assertEquals([
+            new UserFieldCondition('id', '5'),
+            new UserFieldCondition('username', 'ana'),
+        ], $filter->getConditions());
     }
 
-    public function testObjectIdAcceptsAnObjectWithAStringForm(): void
+    public function testAnEmptyStringIsAConditionAndNullIsNoCondition(): void
+    {
+        self::assertEquals([new ActionCondition('')], (new ActivityLogFilter(action: ''))->getConditions());
+        self::assertSame([], (new ActivityLogFilter(objectId: null, action: null, loggedFrom: null, loggedBefore: null))->getConditions());
+    }
+
+    public function testObjectIdAcceptsAnIntegerAndAnObjectWithAStringForm(): void
     {
         // for example a UUID object of symfony/uid or ramsey/uuid
         $uuid = new class implements \Stringable {
@@ -63,17 +73,66 @@ final class ActivityLogFilterTest extends TestCase
             }
         };
 
-        self::assertSame('0196f3b2-7c3a-7e11-9d7e-2f1f6c1b8a55', (new ActivityLogFilter(objectId: $uuid))->getObjectId());
+        self::assertEquals([new ObjectIdCondition('15')], (new ActivityLogFilter(objectId: 15))->getConditions());
+        self::assertEquals([new ObjectIdCondition('0196f3b2-7c3a-7e11-9d7e-2f1f6c1b8a55')], (new ActivityLogFilter(objectId: $uuid))->getConditions());
     }
 
-    public function testALaterChangeOfAGivenDateDoesNotChangeTheFilter(): void
+    public function testWithReturnsANewFilterThatAlsoHasTheGivenConditions(): void
     {
-        $from = new \DateTime('2026-07-03 00:00:00', new \DateTimeZone('UTC'));
+        $filter = new ActivityLogFilter(action: 'Edited');
 
-        $filter = new ActivityLogFilter(loggedFrom: $from);
-        $from->modify('+1 year');
+        $narrowFilter = $filter->with(new UserFieldCondition('tenant', 'acme'), new ObjectIdCondition('15'));
 
-        self::assertSame('2026-07-03', $filter->getLoggedFrom()?->format('Y-m-d'));
+        self::assertEquals([new ActionCondition('Edited')], $filter->getConditions());
+        self::assertEquals([
+            new ActionCondition('Edited'),
+            new UserFieldCondition('tenant', 'acme'),
+            new ObjectIdCondition('15'),
+        ], $narrowFilter->getConditions());
+    }
+
+    /**
+     * A filter can only get more conditions. A second condition on the same
+     * field does not replace the first one, so a caller cannot remove a
+     * condition that a decorator of the provider added.
+     */
+    public function testWithNeverReplacesACondition(): void
+    {
+        $filter = (new ActivityLogFilter(user: ['tenant' => 'acme']))->with(new UserFieldCondition('tenant', 'other'));
+
+        self::assertEquals([
+            new UserFieldCondition('tenant', 'acme'),
+            new UserFieldCondition('tenant', 'other'),
+        ], $filter->getConditions());
+    }
+
+    /**
+     * PHP gives named arguments of a variadic parameter as string keys. A second
+     * call with the same name must not replace the condition of the first call.
+     */
+    public function testWithNeverReplacesAConditionThatHasTheSameArgumentName(): void
+    {
+        $acme = new UserFieldCondition('tenant', 'acme');
+        $other = new UserFieldCondition('tenant', 'other');
+
+        $filter = (new ActivityLogFilter())->with(tenant: $acme)->with(tenant: $other);
+
+        self::assertSame([$acme, $other], $filter->getConditions());
+    }
+
+    public function testWithNoConditionReturnsAnEqualFilter(): void
+    {
+        $filter = new ActivityLogFilter(action: 'Edited');
+
+        self::assertEquals($filter, $filter->with());
+        self::assertNotSame($filter, $filter->with());
+    }
+
+    public function testWithAcceptsAConditionOfAnApplication(): void
+    {
+        $condition = new class implements ActivityLogConditionInterface {};
+
+        self::assertSame([$condition], (new ActivityLogFilter())->with($condition)->getConditions());
     }
 
     /**
@@ -133,7 +192,7 @@ final class ActivityLogFilterTest extends TestCase
     {
         $filter = new ActivityLogFilter(user: ['user_name-2' => 'ana']);
 
-        self::assertSame(['user_name-2' => 'ana'], $filter->getUser());
+        self::assertEquals([new UserFieldCondition('user_name-2', 'ana')], $filter->getConditions());
     }
 
     public function testAFieldNameWithDigitsThatPhpKeepsAsTextIsValid(): void
@@ -141,6 +200,6 @@ final class ActivityLogFilterTest extends TestCase
         // "007" is not the usual form of a whole number, so PHP does not change this array key into an integer
         $filter = new ActivityLogFilter(user: ['007' => 'ana']);
 
-        self::assertSame(['007' => 'ana'], $filter->getUser());
+        self::assertEquals([new UserFieldCondition('007', 'ana')], $filter->getConditions());
     }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Locastic\Loggastic\Exception;
 
 use Locastic\Loggastic\DataProvider\FilterableActivityLogProviderInterface;
+use Locastic\Loggastic\Filter\Condition\ActivityLogConditionInterface;
 use Locastic\Loggastic\Storage\FilterableActivityLogStorageInterface;
 
 /**
@@ -20,6 +21,21 @@ final class FilterNotSupportedException extends LoggasticException
             'The activity log storage "%s" cannot read activity logs by filter. Implement "%s" in the storage.',
             get_debug_type($storage),
             FilterableActivityLogStorageInterface::class
+        ));
+    }
+
+    /**
+     * For a condition class that the storage has no code for. A storage never
+     * ignores a condition, because the result then has logs that the caller
+     * did not ask for. The message shows only the two class names, and no
+     * value of the condition.
+     */
+    public static function forCondition(object $storage, ActivityLogConditionInterface $condition): self
+    {
+        return new self(sprintf(
+            'The activity log storage "%s" cannot apply the filter condition "%s". Use a condition that this storage can apply, or a storage that can apply this condition.',
+            get_debug_type($storage),
+            get_debug_type($condition)
         ));
     }
 

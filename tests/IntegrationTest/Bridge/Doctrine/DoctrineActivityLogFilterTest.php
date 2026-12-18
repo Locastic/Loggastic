@@ -28,6 +28,12 @@ use PHPUnit\Framework\TestCase;
  * workflow "Doctrine platforms" does this for MySQL, MariaDB and PostgreSQL, because
  * each platform has its own SQL for the user condition.
  *
+ * @covers \Locastic\Loggastic\Bridge\Doctrine\Storage\Condition\DoctrineActionConditionApplier
+ * @covers \Locastic\Loggastic\Bridge\Doctrine\Storage\Condition\DoctrineFilterQuery
+ * @covers \Locastic\Loggastic\Bridge\Doctrine\Storage\Condition\DoctrineLoggedBeforeConditionApplier
+ * @covers \Locastic\Loggastic\Bridge\Doctrine\Storage\Condition\DoctrineLoggedFromConditionApplier
+ * @covers \Locastic\Loggastic\Bridge\Doctrine\Storage\Condition\DoctrineObjectIdConditionApplier
+ * @covers \Locastic\Loggastic\Bridge\Doctrine\Storage\Condition\DoctrineUserFieldConditionApplier
  * @covers \Locastic\Loggastic\Bridge\Doctrine\Storage\DoctrineActivityLogStorage
  */
 final class DoctrineActivityLogFilterTest extends TestCase

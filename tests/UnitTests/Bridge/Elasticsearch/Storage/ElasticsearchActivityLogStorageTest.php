@@ -11,12 +11,13 @@ use Locastic\Loggastic\Bridge\Elasticsearch\Context\ElasticsearchContextFactoryI
 use Locastic\Loggastic\Bridge\Elasticsearch\ElasticsearchCountServiceInterface;
 use Locastic\Loggastic\Bridge\Elasticsearch\ElasticsearchServiceInterface;
 use Locastic\Loggastic\Bridge\Elasticsearch\Query\ElasticsearchExactMatchQuery;
-use Locastic\Loggastic\Bridge\Elasticsearch\Storage\ElasticsearchActivityLogFilterQueryBuilder;
 use Locastic\Loggastic\Bridge\Elasticsearch\Storage\ElasticsearchActivityLogStorage;
 use Locastic\Loggastic\Exception\FilterNotSupportedException;
+use Locastic\Loggastic\Exception\InvalidActivityLogFilterException;
 use Locastic\Loggastic\Filter\ActivityLogFilter;
 use Locastic\Loggastic\Model\Output\ActivityLog;
 use Locastic\Loggastic\Tests\Fixtures\App\Model\DummyProduct;
+use Locastic\Loggastic\Tests\Storage\UnknownCondition;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -94,7 +95,7 @@ final class ElasticsearchActivityLogStorageTest extends TestCase
             ->with(
                 'dummy_product_activity_log',
                 ActivityLog::class,
-                ElasticsearchActivityLogFilterQueryBuilder::build($filter) + ['sort' => ['loggedAt' => 'desc']],
+                ElasticsearchExactMatchQuery::createBody(['action' => 'Edited'], exactCheckRequired: true) + ['sort' => ['loggedAt' => 'desc']],
                 10,
                 30
             )
@@ -245,6 +246,44 @@ final class ElasticsearchActivityLogStorageTest extends TestCase
         }
     }
 
+    /**
+     * @dataProvider provideNegativeLimitsAndOffsets
+     */
+    public function testFindByFilterStopsForANegativeLimitOrOffsetBeforeItCallsTheServer(int $limit, int $offset, string $expectedMessage): void
+    {
+        $elasticsearchService = $this->createMock(ElasticsearchServiceInterface::class);
+        $elasticsearchService->expects(self::never())->method('getCollection');
+
+        $storage = new ElasticsearchActivityLogStorage($elasticsearchService, new ElasticsearchContextFactory());
+
+        $this->expectException(InvalidActivityLogFilterException::class);
+        $this->expectExceptionMessage($expectedMessage);
+
+        $storage->findByFilter(DummyProduct::class, new ActivityLogFilter(), [], $limit, $offset);
+    }
+
+    /**
+     * @return iterable<string, array{int, int, string}>
+     */
+    public static function provideNegativeLimitsAndOffsets(): iterable
+    {
+        yield 'limit' => [-1, 0, 'The limit of a read by filter must be 0 or more, got -1.'];
+        yield 'offset' => [20, -5, 'The offset of a read by filter must be 0 or more, got -5.'];
+    }
+
+    public function testFindByFilterWithAConditionThatTheStorageDoesNotKnowNeverCallsTheServer(): void
+    {
+        $elasticsearchService = $this->createMock(ElasticsearchServiceInterface::class);
+        $elasticsearchService->expects(self::never())->method('getCollection');
+
+        $storage = new ElasticsearchActivityLogStorage($elasticsearchService, new ElasticsearchContextFactory());
+
+        $this->expectException(FilterNotSupportedException::class);
+        $this->expectExceptionMessage('cannot apply the filter condition "'.UnknownCondition::class.'"');
+
+        $storage->findByFilter(DummyProduct::class, (new ActivityLogFilter(action: 'Edited'))->with(new UnknownCondition()));
+    }
+
     public function testCountByFilterCountsInTheActivityLogIndexOfTheClass(): void
     {
         $filter = new ActivityLogFilter(action: 'Edited');
@@ -252,12 +291,25 @@ final class ElasticsearchActivityLogStorageTest extends TestCase
         $elasticsearchService = $this->createMock(CountingElasticsearchService::class);
         $elasticsearchService->expects(self::once())
             ->method('countCollection')
-            ->with('dummy_product_activity_log', ElasticsearchActivityLogFilterQueryBuilder::build($filter))
+            ->with('dummy_product_activity_log', ElasticsearchExactMatchQuery::createBody(['action' => 'Edited'], exactCheckRequired: true))
             ->willReturn(42);
 
         $storage = new ElasticsearchActivityLogStorage($elasticsearchService, new ElasticsearchContextFactory());
 
         self::assertSame(42, $storage->countByFilter(DummyProduct::class, $filter));
+    }
+
+    public function testCountByFilterWithAConditionThatTheStorageDoesNotKnowNeverCallsTheServer(): void
+    {
+        $elasticsearchService = $this->createMock(CountingElasticsearchService::class);
+        $elasticsearchService->expects(self::never())->method('countCollection');
+
+        $storage = new ElasticsearchActivityLogStorage($elasticsearchService, new ElasticsearchContextFactory());
+
+        $this->expectException(FilterNotSupportedException::class);
+        $this->expectExceptionMessage('cannot apply the filter condition "'.UnknownCondition::class.'"');
+
+        $storage->countByFilter(DummyProduct::class, (new ActivityLogFilter())->with(new UnknownCondition()));
     }
 
     public function testCountByFilterWithAServiceThatCannotCountFailsWithInstructions(): void

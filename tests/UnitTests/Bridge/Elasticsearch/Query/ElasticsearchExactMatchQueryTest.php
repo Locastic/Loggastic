@@ -272,6 +272,35 @@ final class ElasticsearchExactMatchQueryTest extends TestCase
         self::assertFalse(ElasticsearchExactMatchQuery::isRejectedByServer(new \RuntimeException('400 Bad Request: {"error":{"root_cause":[{"type":"parsing_exception","reason":"[multi_match] malformed query"}]},"status":400}')));
     }
 
+    /**
+     * A map has one value for each field. The list form is for callers that
+     * can have two values for one field: a document must have each of them.
+     */
+    public function testTheListFormKeepsTwoValuesOfOneField(): void
+    {
+        $body = ElasticsearchExactMatchQuery::createBodyForPairs([['user.tenant', 'acme'], ['user.tenant', 'other']], exactCheckRequired: true);
+
+        self::assertSame(['loggastic_required_0', 'loggastic_required_1'], array_keys($body['runtime_mappings']));
+        self::assertSame(['path' => ['user', 'tenant']], $body['runtime_mappings']['loggastic_required_1']['script']['params']);
+        self::assertSame(['term' => ['loggastic_required_0' => 'acme']], $body['query']['bool']['filter'][1]);
+        self::assertSame(['term' => ['loggastic_required_1' => 'other']], $body['query']['bool']['filter'][3]);
+    }
+
+    public function testTheListFormGivesTheSameBodyAsTheMapForm(): void
+    {
+        self::assertSame(
+            ElasticsearchExactMatchQuery::createBody(['objectId' => 15, 'user.username' => 'ana']),
+            ElasticsearchExactMatchQuery::createBodyForPairs([['objectId', 15], ['user.username', 'ana']])
+        );
+    }
+
+    public function testAnEmptyListIsRejected(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        ElasticsearchExactMatchQuery::createBodyForPairs([]);
+    }
+
     public function testNoValuesAreRejected(): void
     {
         $this->expectException(\InvalidArgumentException::class);

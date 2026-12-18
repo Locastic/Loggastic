@@ -142,6 +142,7 @@ $total = $activityLogProvider->countActivityLogsByFilter(Product::class, $filter
 - The `user` condition names a field of the saved user data and its value, for example `['username' => 'admin']` or `['id' => 5]`. It can only use fields that have the `activity_log` serialization group. It compares text and whole numbers.
 - Each condition compares the complete value. The filter has no condition for the changed fields in `dataChanges`.
 - For a condition with no value, for example an empty field of a search form, give `null`. An empty string is a value.
+- To add a condition to a filter that you got, for example in a decorator of the provider, use `$filter->with(new UserFieldCondition('tenant', 'acme'))`. The condition classes are in `Locastic\Loggastic\Filter\Condition`: `ObjectIdCondition`, `ActionCondition`, `UserFieldCondition`, `LoggedFromCondition`, `LoggedBeforeCondition`. `with()` returns a new filter and never replaces a condition: a log must match both.
 - Write the field names of the `user` condition in the code. Do not give it an array from the HTTP request.
 - The filter reads one class for each call.
 - Sort by `loggedAt`. The sort also accepts `action` and `objectId`, but not with the default index mapping of the `elasticsearch` storage. Other names are ignored.

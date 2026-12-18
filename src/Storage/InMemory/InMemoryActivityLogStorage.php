@@ -2,12 +2,26 @@
 
 namespace Locastic\Loggastic\Storage\InMemory;
 
+use Locastic\Loggastic\Exception\FilterNotSupportedException;
+use Locastic\Loggastic\Exception\InvalidActivityLogFilterException;
 use Locastic\Loggastic\Filter\ActivityLogFilter;
+use Locastic\Loggastic\Filter\Condition\ActionCondition;
+use Locastic\Loggastic\Filter\Condition\ActivityLogConditionInterface;
+use Locastic\Loggastic\Filter\Condition\LoggedBeforeCondition;
+use Locastic\Loggastic\Filter\Condition\LoggedFromCondition;
+use Locastic\Loggastic\Filter\Condition\ObjectIdCondition;
+use Locastic\Loggastic\Filter\Condition\UserFieldCondition;
 use Locastic\Loggastic\Model\ContextAwareLogInterface;
 use Locastic\Loggastic\Model\Input\ActivityLogInputInterface;
 use Locastic\Loggastic\Model\Output\ActivityLog;
 use Locastic\Loggastic\Model\Output\ActivityLogInterface;
 use Locastic\Loggastic\Storage\FilterableActivityLogStorageInterface;
+use Locastic\Loggastic\Storage\InMemory\Condition\InMemoryActionConditionApplier;
+use Locastic\Loggastic\Storage\InMemory\Condition\InMemoryConditionApplierInterface;
+use Locastic\Loggastic\Storage\InMemory\Condition\InMemoryLoggedBeforeConditionApplier;
+use Locastic\Loggastic\Storage\InMemory\Condition\InMemoryLoggedFromConditionApplier;
+use Locastic\Loggastic\Storage\InMemory\Condition\InMemoryObjectIdConditionApplier;
+use Locastic\Loggastic\Storage\InMemory\Condition\InMemoryUserFieldConditionApplier;
 
 /**
  * Keeps activity logs in memory. Intended for test suites that need the full
@@ -21,6 +35,24 @@ final class InMemoryActivityLogStorage implements FilterableActivityLogStorageIn
     private array $logs = [];
 
     private int $nextId = 1;
+
+    /**
+     * One applier for each condition class that this storage can apply.
+     *
+     * @var array<class-string<ActivityLogConditionInterface>, InMemoryConditionApplierInterface>
+     */
+    private readonly array $conditionAppliers;
+
+    public function __construct()
+    {
+        $this->conditionAppliers = [
+            ObjectIdCondition::class => new InMemoryObjectIdConditionApplier(),
+            ActionCondition::class => new InMemoryActionConditionApplier(),
+            UserFieldCondition::class => new InMemoryUserFieldConditionApplier(),
+            LoggedFromCondition::class => new InMemoryLoggedFromConditionApplier(),
+            LoggedBeforeCondition::class => new InMemoryLoggedBeforeConditionApplier(),
+        ];
+    }
 
     public function save(ActivityLogInputInterface $activityLog, string $className): void
     {
@@ -48,7 +80,7 @@ final class InMemoryActivityLogStorage implements FilterableActivityLogStorageIn
      */
     public function findByClass(string $className, array $sort = [], int $limit = 20, int $offset = 0): array
     {
-        return $this->findByFilter($className, new ActivityLogFilter(), $sort, $limit, $offset);
+        return $this->find($className, new ActivityLogFilter(), $sort, $limit, $offset);
     }
 
     /**
@@ -58,7 +90,7 @@ final class InMemoryActivityLogStorage implements FilterableActivityLogStorageIn
      */
     public function findByClassAndObjectId(string $className, mixed $objectId, array $sort = [], int $limit = 20, int $offset = 0): array
     {
-        return $this->findByFilter($className, new ActivityLogFilter(objectId: null === $objectId ? null : (string) $objectId), $sort, $limit, $offset);
+        return $this->find($className, new ActivityLogFilter(objectId: null === $objectId ? null : (string) $objectId), $sort, $limit, $offset);
     }
 
     /**
@@ -68,10 +100,16 @@ final class InMemoryActivityLogStorage implements FilterableActivityLogStorageIn
      */
     public function findByFilter(string $className, ActivityLogFilter $filter, array $sort = [], int $limit = 20, int $offset = 0): array
     {
-        $logs = $this->filter($className, $filter);
-        usort($logs, self::comparator($sort));
+        // array_slice() gives a negative number its own meaning: a position from the end
+        if ($limit < 0) {
+            throw InvalidActivityLogFilterException::negativeNumber('limit', $limit);
+        }
 
-        return array_slice($logs, $offset, $limit);
+        if ($offset < 0) {
+            throw InvalidActivityLogFilterException::negativeNumber('offset', $offset);
+        }
+
+        return $this->find($className, $filter, $sort, $limit, $offset);
     }
 
     public function countByFilter(string $className, ActivityLogFilter $filter): int
@@ -85,42 +123,49 @@ final class InMemoryActivityLogStorage implements FilterableActivityLogStorageIn
     }
 
     /**
+     * The read of findByFilter() and of the two older reads. The older reads keep the
+     * limit and the offset of the caller as they are.
+     *
+     * @param array<string, string> $sort
+     *
      * @return array<int, ActivityLogInterface>
+     */
+    private function find(string $className, ActivityLogFilter $filter, array $sort, int $limit, int $offset): array
+    {
+        $logs = $this->filter($className, $filter);
+        usort($logs, self::comparator($sort));
+
+        return array_slice($logs, $offset, $limit);
+    }
+
+    /**
+     * @return array<int, ActivityLogInterface>
+     *
+     * @throws FilterNotSupportedException when the filter has a condition that this storage cannot apply
      */
     private function filter(string $className, ActivityLogFilter $filter): array
     {
-        return array_values(array_filter(
-            $this->logs[$className] ?? [],
-            static fn (ActivityLogInterface $log): bool => self::matches($log, $filter)
-        ));
-    }
+        $conditions = $filter->getConditions();
 
-    private static function matches(ActivityLogInterface $log, ActivityLogFilter $filter): bool
-    {
-        if (null !== $filter->getObjectId() && $log->getObjectId() !== $filter->getObjectId()) {
-            return false;
-        }
-
-        if (null !== $filter->getAction() && $log->getAction() !== $filter->getAction()) {
-            return false;
-        }
-
-        foreach ($filter->getUser() as $field => $expectedValue) {
-            $value = $log->getUser()[$field] ?? null;
-
-            if ((!is_string($value) && !is_int($value)) || (string) $value !== $expectedValue) {
-                return false;
+        // the check of the conditions comes first, so a class with no logs also stops the read
+        foreach ($conditions as $condition) {
+            if (!isset($this->conditionAppliers[$condition::class])) {
+                throw FilterNotSupportedException::forCondition($this, $condition);
             }
         }
 
-        // the other storages keep timestamps to the second
-        $loggedAt = $log->getLoggedAt()->getTimestamp();
+        return array_values(array_filter(
+            $this->logs[$className] ?? [],
+            function (ActivityLogInterface $log) use ($conditions): bool {
+                foreach ($conditions as $condition) {
+                    if (!$this->conditionAppliers[$condition::class]->matches($condition, $log)) {
+                        return false;
+                    }
+                }
 
-        if (null !== $filter->getLoggedFrom() && $loggedAt < $filter->getLoggedFrom()->getTimestamp()) {
-            return false;
-        }
-
-        return null === $filter->getLoggedBefore() || $loggedAt < $filter->getLoggedBefore()->getTimestamp();
+                return true;
+            }
+        ));
     }
 
     /**

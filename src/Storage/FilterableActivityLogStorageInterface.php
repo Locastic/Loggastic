@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Locastic\Loggastic\Storage;
 
 use Locastic\Loggastic\Exception\FilterNotSupportedException;
+use Locastic\Loggastic\Exception\InvalidActivityLogFilterException;
 use Locastic\Loggastic\Filter\ActivityLogFilter;
 use Locastic\Loggastic\Model\Output\ActivityLogInterface;
 
@@ -13,16 +14,17 @@ use Locastic\Loggastic\Model\Output\ActivityLogInterface;
  * class by filter. The built-in storages implement it. Implement it in a
  * custom storage to use the filter methods of the activity log provider.
  *
- * The contract of this interface is the five conditions of ActivityLogFilter:
- * the object ID, the action, the fields of the user, "logged from" (this time
- * or later) and "logged before" (earlier than this time). A storage applies
- * each condition that the filter has, or it throws FilterNotSupportedException.
- * It never ignores a condition, because the result then has logs that the
- * caller did not ask for.
+ * A filter holds a list of condition objects (ActivityLogFilter::getConditions()).
+ * A log must match each of them. The conditions of the bundle are in the
+ * namespace Locastic\Loggastic\Filter\Condition: the object ID, the action,
+ * one field of the user, "logged from" (this time or later) and "logged
+ * before" (earlier than this time). An application can add its own classes.
  *
- * A later release that adds a condition to the filter adds an interface that
- * extends this one. A storage that implements only this interface is then not
- * called for a filter with the new condition.
+ * A storage applies each condition of the filter, or it throws
+ * FilterNotSupportedException. This is also the rule for a condition class
+ * that the storage does not know. A storage never ignores a condition, because
+ * the result then has logs that the caller did not ask for. Two conditions on
+ * the same field are two checks: the second one does not replace the first.
  */
 interface FilterableActivityLogStorageInterface extends ActivityLogStorageInterface
 {
@@ -31,7 +33,8 @@ interface FilterableActivityLogStorageInterface extends ActivityLogStorageInterf
      *
      * @return array<int, ActivityLogInterface>
      *
-     * @throws FilterNotSupportedException when the storage cannot apply one of the conditions
+     * @throws FilterNotSupportedException       when the storage cannot apply one of the conditions
+     * @throws InvalidActivityLogFilterException when the limit or the offset is negative
      */
     public function findByFilter(string $className, ActivityLogFilter $filter, array $sort = [], int $limit = 20, int $offset = 0): array;
 

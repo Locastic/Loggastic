@@ -71,11 +71,36 @@ final class ElasticsearchExactMatchQuery
      */
     public static function createBody(array $values, bool $exactCheckRequired = false): array
     {
+        $pairs = [];
+        foreach ($values as $field => $value) {
+            $pairs[] = [(string) $field, $value];
+        }
+
+        return self::createBodyForPairs($pairs, $exactCheckRequired);
+    }
+
+    /**
+     * As createBody(), for a list of field path and value. One field path can be
+     * in the list more than one time. A document must then have each of the
+     * values, so two different values of one field find nothing.
+     *
+     * @param array<int, array{string, mixed}> $pairs              field path and complete value, for example [['user.tenant', 'acme'], ['action', 'Edited']]
+     * @param bool                             $exactCheckRequired see createBody()
+     *
+     * @return array{runtime_mappings: array<string, array<string, mixed>>, query: array{bool: array{filter: array<int, array<string, mixed>>}}}
+     */
+    public static function createBodyForPairs(array $pairs, bool $exactCheckRequired = false): array
+    {
+        if ([] === $pairs) {
+            throw new \InvalidArgumentException('At least one value is necessary for an exact match query.');
+        }
+
         $runtimeFieldPrefix = $exactCheckRequired ? self::REQUIRED_RUNTIME_FIELD_PREFIX : self::RUNTIME_FIELD_PREFIX;
         $runtimeMappings = [];
         $filters = [];
 
-        foreach (self::toStrings($values) as $field => $value) {
+        foreach ($pairs as [$field, $value]) {
+            $value = self::toString($field, $value);
             $runtimeField = $runtimeFieldPrefix.count($runtimeMappings);
 
             $runtimeMappings[$runtimeField] = [
@@ -208,25 +233,6 @@ final class ElasticsearchExactMatchQuery
         }
 
         return ['multi_match' => $phraseQuery];
-    }
-
-    /**
-     * @param array<string, mixed> $values
-     *
-     * @return array<string, string>
-     */
-    private static function toStrings(array $values): array
-    {
-        if ([] === $values) {
-            throw new \InvalidArgumentException('At least one value is necessary for an exact match query.');
-        }
-
-        $strings = [];
-        foreach ($values as $field => $value) {
-            $strings[(string) $field] = self::toString((string) $field, $value);
-        }
-
-        return $strings;
     }
 
     private static function toString(string $field, mixed $value): string
